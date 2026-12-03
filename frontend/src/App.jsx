@@ -1,0 +1,1864 @@
+import { useState, useEffect, useCallback, useRef, Fragment } from "react";
+import ReactDOM from "react-dom";
+import axios from "axios";
+import "./App.css";
+
+const API_URL = "https://jewelry-tracker-dq0w.onrender.com/api";
+
+// ─── العاصمة clients ──────────────────────────────────────────────────────────
+const CAPITAL_CLIENTS = [
+  "فتوح", "بن علي فوت لوفر", "بن علي", "سعيد",
+  "سعيد كتلونيا", "خميس مليانة", "الحاج حسين",
+];
+const isCapitalClient = (name) =>
+  CAPITAL_CLIENTS.some((c) => name?.trim() === c);
+
+// ─── Date helper (ISO → DD/MM/YYYY) ───────────────────────────────────────────
+function fmtArchiveDate(iso) {
+  if (!iso) return "—";
+  const parts = String(iso).split("-");
+  if (parts.length !== 3) return iso;
+  const [y, m, d] = parts;
+  return `${d}/${m}/${y}`;
+}
+
+// ─── Axios instance ────────────────────────────────────────────────────────────
+const api = axios.create({ baseURL: API_URL });
+
+// ─── Shared helpers ──────────────────────────────────────────────────────────
+/** Archive search key of an order = design + code (concatenated, trimmed). */
+const orderKeyOf = (o) =>
+  `${(o.design || "").trim()}${(o.code || "").trim()}`.trim();
+
+/** Clipboard copy with fallback for non-secure contexts. */
+async function copyToClipboard(text) {
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    /* fall through */
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// ─── Excel Export (daily orders) ──────────────────────────────────────────────
+function exportToExcel(orders, sessionCode) {
+  if (!orders.length) return false;
+  const rows = [["اسم الطلب", "كود الملف"]];
+  orders.forEach((o) => rows.push([`${o.design}${o.code}`, sessionCode]));
+  const csv = rows.map((r) => r.map((c) => `"${c}"`).join(",")).join("\r\n");
+  const bom = "\uFEFF";
+  const blob = new Blob([bom + csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${sessionCode}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  return true;
+}
+
+// ─── Full Archive Excel Export (3 columns) ────────────────────────────────────
+function exportArchiveToExcel(rows) {
+  if (!rows.length) return;
+  const data = [["الكود + الرقم", "رقم الملف", "التاريخ"]];
+  rows.forEach((r) =>
+    data.push([r.search_key, r.storage_file || "", fmtArchiveDate(r.order_date)])
+  );
+  const csv = data
+    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
+    .join("\r\n");
+  const bom = "\uFEFF";
+  const blob = new Blob([bom + csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `الأرشيف_الكامل_${new Date().toLocaleDateString("sv-SE")}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ─── Toast ───────────────────────────────────────────────────────────────────
+function Toast({ toasts, removeToast }) {
+  return (
+    <div className="toast-stack">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast toast-${t.type}`}>
+          <span>{t.msg}</span>
+          <button onClick={() => removeToast(t.id)}>×</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── Confirm Modal ───────────────────────────────────────────────────────────
+function ConfirmModal({ item, onConfirm, onCancel }) {
+  if (!item) return null;
+  return (
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+        <p>{item.message || `حذف طلب #${item.code} — ${item.design}؟`}</p>
+        <div className="modal-actions">
+          <button className="btn-cancel" onClick={onCancel}>
+            إلغاء
+          </button>
+          <button className="btn-delete-confirm" onClick={onConfirm}>
+            حذف
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Edit Modal ──────────────────────────────────────────────────────────────────
+// Edits the ORDER itself (design / code / weight). The client (card) is never
+// changed from here — that is what keeps the order on its card.
+function EditModal({ item, onSave, onCancel }) {
+  const [form, setForm] = useState({
+    design: item?.design || "",
+    code: item?.code || "",
+    weight: item?.weight ?? "",
+  });
+
+  if (!item) return null;
+
+  return (
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div className="modal-box edit-modal-box" onClick={(e) => e.stopPropagation()}>
+        <p>
+          تعديل الطلب
+          <span className="edit-modal-sub">
+            #{item.code || "—"} · {item.client_name}
+          </span>
+        </p>
+        <div className="edit-form">
+          <label className="edit-label">التصميم</label>
+          <input
+            className="edit-input"
+            value={form.design}
+            onChange={(e) => setForm({ ...form, design: e.target.value })}
+            placeholder="التصميم"
+            autoFocus
+          />
+          <label className="edit-label">الكود</label>
+          <input
+            className="edit-input"
+            value={form.code}
+            onChange={(e) => setForm({ ...form, code: e.target.value })}
+            placeholder="الكود"
+          />
+          <label className="edit-label">الوزن (غ)</label>
+          <input
+            className="edit-input"
+            type="number"
+            step="0.01"
+            min="0"
+            value={form.weight}
+            onChange={(e) => setForm({ ...form, weight: e.target.value })}
+            placeholder="الوزن"
+          />
+        </div>
+        <div className="modal-actions">
+          <button className="btn-cancel" onClick={onCancel}>
+            إلغاء
+          </button>
+          <button
+            className="btn-save-confirm"
+            onClick={() =>
+              onSave(item.id, { ...form, client_name: item.client_name })
+            }
+          >
+            حفظ
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Generic Floating Context Menu (portal at root) ───────────────────────────
+function CtxMenu({ x, y, items, onClose }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const close = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) onClose();
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("scroll", close, true);
+    };
+  }, [onClose]);
+
+  return ReactDOM.createPortal(
+    <div
+      ref={ref}
+      className="ctx-menu"
+      style={{ top: y, left: x }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      {items.map((it, i) => (
+        <button
+          key={i}
+          className={`ctx-item ${it.danger ? "ctx-delete" : ""}`}
+          onClick={() => {
+            onClose();
+            it.action();
+          }}
+        >
+          {it.label}
+        </button>
+      ))}
+    </div>,
+    document.body
+  );
+}
+
+// ─── Archive hint — live lookup while typing design + code ──────────────────
+// If the typed name+code already exists in the archive, show its file number
+// with a one-click copy button.
+function ArchiveHint({ design, code, onCopy }) {
+  const key = `${(design || "").trim()}${(code || "").trim()}`.trim();
+  const [hit, setHit] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (!key || key.length < 2) {
+        if (!cancelled) setHit(null);
+        return;
+      }
+      try {
+        const res = await api.get("/archive/search", { params: { q: key } });
+        if (cancelled) return;
+        const rows = (res.data?.data || []).filter((r) => r.search_key === key);
+        setHit(
+          rows.length
+            ? {
+                file: rows[0].storage_file,
+                date: rows[0].order_date,
+                count: rows.length,
+              }
+            : null
+        );
+      } catch {
+        if (!cancelled) setHit(null);
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [key]);
+
+  if (!hit) return null;
+  return (
+    <button
+      type="button"
+      className="archive-hint"
+      title={
+        (hit.date ? `تاريخ الطلب: ${fmtArchiveDate(hit.date)} — ` : "") +
+        (hit.count > 1 ? `${hit.count} ملفات — ` : "") +
+        "انقر للنسخ"
+      }
+      onClick={() => onCopy(hit.file)}
+    >
+      <span className="archive-hint-icon">📁</span>
+      <span className="archive-hint-text">
+        موجود في الأرشيف — <b className="mono">{hit.file || "—"}</b>
+      </span>
+      <span className="archive-hint-copy">📋 نسخ</span>
+    </button>
+  );
+}
+
+// ─── Responsive column count (must match the CSS breakpoints) ────────────────
+function useColumnCount() {
+  const calc = () => {
+    const w = typeof window === "undefined" ? 1280 : window.innerWidth;
+    if (w <= 640) return 1;
+    if (w <= 1100) return 2;
+    if (w <= 1400) return 3;
+    return 4;
+  };
+  const [count, setCount] = useState(calc);
+  useEffect(() => {
+    const onResize = () => setCount(calc());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return count;
+}
+
+// ─── Card layout persistence ─────────────────────────────────────────────────
+const LAYOUT_KEY = (date) => `jt-card-layout-${date}`;
+
+function loadSavedLayout(date) {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY(date));
+    const saved = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(saved) && saved.every((c) => Array.isArray(c))) return saved;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+/** Merge the saved layout with the current client list (keeps positions). */
+function reconcileColumns(prev, clients, nCols) {
+  const base = Array.isArray(prev) ? prev.filter((c) => Array.isArray(c)) : [];
+  let cols = base.map((col) => [...col].filter((c) => clients.includes(c)));
+  while (cols.length < nCols) cols.push([]);
+  if (cols.length > nCols) {
+    const extra = cols.slice(nCols).flat();
+    cols = cols.slice(0, nCols);
+    cols[nCols - 1] = [...cols[nCols - 1], ...extra];
+  }
+  const present = new Set(cols.flat());
+  for (const c of clients) {
+    if (present.has(c)) continue;
+    let mi = 0;
+    for (let i = 1; i < cols.length; i++) {
+      if (cols[i].length < cols[mi].length) mi = i;
+    }
+    cols[mi].push(c);
+  }
+  const unchanged =
+    Array.isArray(prev) &&
+    prev.length === cols.length &&
+    prev.every(
+      (pc, i) =>
+        pc.length === cols[i].length && pc.every((x, j) => x === cols[i][j])
+    );
+  return unchanged ? prev : cols;
+}
+
+// ─── Card drag & drop (pointer-based — works with mouse AND touch) ───────────
+// Cards can be moved anywhere: any column, any position. The layout is kept
+// in `columns` (array of columns, each an array of client names).
+function useCardDrag({ gridRef, columnsRef, groupedRef, setColumns }) {
+  const [drag, setDrag] = useState(null); // { client, x, y, w }
+  const [dropTarget, setDropTarget] = useState(null); // { col, idx }
+  const dragRef = useRef(null);
+  const dropTargetRef = useRef(null);
+
+  // Handlers are created once (stable identity) — they only touch refs and
+  // setters, so they never go stale.
+  const [handlers] = useState(() => {
+    const handlers = {};
+
+    handlers.computeDropTarget = (x, y, draggingClient) => {
+      const grid = gridRef.current;
+      if (!grid) return null;
+      const colEls = Array.from(
+        grid.querySelectorAll(":scope > .cards-column")
+      );
+      if (!colEls.length) return null;
+
+      const gridRect = grid.getBoundingClientRect();
+      const cx = Math.min(Math.max(x, gridRect.left), gridRect.right - 1);
+
+      let targetCol = 0;
+      let found = false;
+      let bestDist = Infinity;
+      colEls.forEach((el, i) => {
+        const r = el.getBoundingClientRect();
+        if (cx >= r.left && cx <= r.right) {
+          targetCol = i;
+          found = true;
+        } else if (!found) {
+          const d = cx < r.left ? r.left - cx : cx - r.right;
+          if (d < bestDist) {
+            bestDist = d;
+            targetCol = i;
+          }
+        }
+      });
+
+      const colEl = colEls[targetCol];
+      const colArr = columnsRef.current[targetCol] || [];
+      const noDragArr = colArr.filter((c) => c !== draggingClient);
+      const cardEls = Array.from(
+        colEl.querySelectorAll(":scope > .client-card")
+      ).filter((el) => el.dataset.client !== draggingClient);
+      if (!cardEls.length) return { col: targetCol, idx: noDragArr.length };
+
+      let insertAt = cardEls.length;
+      for (let i = 0; i < cardEls.length; i++) {
+        const r = cardEls[i].getBoundingClientRect();
+        if (y < r.top + r.height / 2) {
+          insertAt = i;
+          break;
+        }
+      }
+      const renderedNoDrag = colArr.filter(
+        (c) => c !== draggingClient && groupedRef.current[c]
+      );
+      const beforeClient = renderedNoDrag[insertAt];
+      const idx =
+        beforeClient !== undefined
+          ? noDragArr.indexOf(beforeClient)
+          : noDragArr.length;
+      return { col: targetCol, idx: Math.max(0, idx) };
+    };
+
+    handlers.move = (e) => {
+      const info = dragRef.current;
+      if (!info || info.pointerId !== e.pointerId) return;
+      const dx = e.clientX - info.startX;
+      const dy = e.clientY - info.startY;
+      if (!info.active) {
+        if (Math.hypot(dx, dy) < 6) return;
+        info.active = true;
+        document.body.classList.add("cards-dragging");
+        setDrag({ client: info.client, x: e.clientX, y: e.clientY, w: info.w });
+      }
+      setDrag((d) => (d ? { ...d, x: e.clientX, y: e.clientY } : d));
+      const target = handlers.computeDropTarget(
+        e.clientX,
+        e.clientY,
+        info.client
+      );
+      const cur = dropTargetRef.current;
+      if (
+        (target && (!cur || cur.col !== target.col || cur.idx !== target.idx)) ||
+        (!target && cur)
+      ) {
+        dropTargetRef.current = target;
+        setDropTarget(target);
+      }
+    };
+
+    handlers.up = (e) => {
+      const info = dragRef.current;
+      if (!info || info.pointerId !== e.pointerId) return;
+      handlers.end(true);
+    };
+
+    handlers.cancel = (e) => {
+      const info = dragRef.current;
+      if (!info || info.pointerId !== e.pointerId) return;
+      handlers.end(false);
+    };
+
+    handlers.end = (apply) => {
+      const info = dragRef.current;
+      if (!info) return;
+      dragRef.current = null;
+      window.removeEventListener("pointermove", handlers.move);
+      window.removeEventListener("pointerup", handlers.up);
+      window.removeEventListener("pointercancel", handlers.cancel);
+      document.body.classList.remove("cards-dragging");
+
+      if (apply && info.active && dropTargetRef.current) {
+        const { col, idx } = dropTargetRef.current;
+        setColumns((prev) => {
+          const cols = (Array.isArray(prev) ? prev : []).map((c) =>
+            c.filter((x) => x !== info.client)
+          );
+          while (cols.length < col + 1) cols.push([]);
+          const t = Math.min(col, cols.length - 1);
+          const arr = cols[t] || [];
+          const i = Math.max(0, Math.min(idx, arr.length));
+          arr.splice(i, 0, info.client);
+          return cols;
+        });
+      }
+      dropTargetRef.current = null;
+      setDropTarget(null);
+      setDrag(null);
+
+      // swallow the click that follows a real drag (avoid opening menus)
+      if (info.active) {
+        const swallow = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+        };
+        document.addEventListener("click", swallow, {
+          capture: true,
+          once: true,
+        });
+        setTimeout(
+          () =>
+            document.removeEventListener("click", swallow, { capture: true }),
+          150
+        );
+      }
+    };
+
+    handlers.start = (e, client) => {
+      if (dragRef.current) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      const cardEl =
+        e.currentTarget && e.currentTarget.closest
+          ? e.currentTarget.closest(".client-card")
+          : null;
+      if (!cardEl) return;
+      const rect = cardEl.getBoundingClientRect();
+      dragRef.current = {
+        client,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        w: rect.width,
+        active: false,
+      };
+      window.addEventListener("pointermove", handlers.move);
+      window.addEventListener("pointerup", handlers.up);
+      window.addEventListener("pointercancel", handlers.cancel);
+    };
+
+    return handlers;
+  });
+
+  return { drag, dropTarget, startDrag: handlers.start };
+}
+
+// ─── Order Row ───────────────────────────────────────────────────────────────
+function OrderRow({ o, onToggle, onArchive, onMenu, readOnly, archiveHit, onCopyFile }) {
+  const isCutSent = !!o.is_cut_sent;
+
+  const openMenu = (e) => {
+    if (readOnly) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const menuW = 155;
+    const menuH = 90;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+    onMenu({ x, y, order: o });
+  };
+
+  return (
+    <div
+      className={`order-item
+        ${o.is_drawn ? "drawn-bg" : ""}
+        ${isCutSent ? "cut-sent-row" : ""}
+        ${!readOnly ? "order-item-clickable" : ""}
+      `}
+      onClick={openMenu}
+      onContextMenu={openMenu}
+    >
+      {isCutSent && <div className="cut-sent-line" />}
+      <span className="order-code">#{o.code}</span>
+      <span className="order-name">
+        {o.design || <em className="empty-field">—</em>}
+      </span>
+      {archiveHit && (
+        <button
+          type="button"
+          className="archive-hit-chip"
+          title={`رقم الملف في الأرشيف${
+            archiveHit.date ? ` — ${fmtArchiveDate(archiveHit.date)}` : ""
+          }${
+            archiveHit.count > 1 ? ` (${archiveHit.count} ملفات)` : ""
+          } — انقر للنسخ`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onCopyFile(archiveHit.file);
+          }}
+        >
+          <span>📁</span>
+          <span className="ahc-file">{archiveHit.file || "—"}</span>
+          <span className="ahc-copy">📋</span>
+        </button>
+      )}
+      <span className="order-weight">
+        {parseFloat(o.weight || 0).toFixed(1)}غ
+      </span>
+      <div className="status-btns">
+        <button
+          title="رسم"
+          className={`s-btn ${o.is_drawn ? "active-drawn" : ""}`}
+          onClick={(e) => { e.stopPropagation(); !readOnly && onToggle(o.id, "is_drawn", o.is_drawn); }}
+          style={readOnly ? { opacity: 0.5, cursor: "default" } : {}}
+        >
+          ●
+        </button>
+        <button
+          title="تم حساب الوزن"
+          className={`s-btn ${o.is_weighed ? "active-weighed" : ""}`}
+          onClick={(e) => { e.stopPropagation(); !readOnly && onToggle(o.id, "is_weighed", o.is_weighed); }}
+          style={readOnly ? { opacity: 0.5, cursor: "default" } : {}}
+        >
+          ⚖
+        </button>
+        <button
+          title="أُرسل للقطع"
+          className={`s-btn ${isCutSent ? "active-cut-sent" : ""}`}
+          onClick={(e) => { e.stopPropagation(); !readOnly && onToggle(o.id, "is_cut_sent", o.is_cut_sent); }}
+          style={readOnly ? { opacity: 0.5, cursor: "default" } : {}}
+        >
+          ✂
+        </button>
+        <button
+          title={o.is_archived ? "إزالة من الأرشيف" : "إضافة إلى الأرشيف"}
+          className={`s-btn ${o.is_archived ? "active-archived" : ""}`}
+          onClick={(e) => { e.stopPropagation(); !readOnly && onArchive(o); }}
+          style={readOnly ? { opacity: 0.5, cursor: "default" } : {}}
+        >
+          🗄
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─── Client Card ─────────────────────────────────────────────────────────────
+function ClientCard({
+  client,
+  list,
+  quickForm,
+  setQuickForm,
+  onSubmit,
+  onToggle,
+  onArchive,
+  onMenu,
+  readOnly,
+  isCapital,
+  filterRegion,
+  archiveHits,
+  onCopyFile,
+  isDragOrigin,
+  startDrag,
+}) {
+  const qf = quickForm[client] || {};
+  const doneCount = list.filter((o) => o.is_drawn).length;
+  const weighedCount = list.filter((o) => o.is_weighed).length;
+  const cutCount = list.filter((o) => o.is_cut_sent).length;
+  const archivedCount = list.filter((o) => o.is_archived).length;
+
+  // Highlight العاصمة cards only in الكل view
+  const highlightCapital = isCapital && filterRegion === "الكل";
+
+  return (
+    <div
+      className={`client-card
+        ${isDragOrigin ? "card-drag-origin" : ""}
+        ${highlightCapital ? "card-capital" : ""}
+      `}
+      data-client={client}
+    >
+      {/* Drag handle — drag the card anywhere */}
+      <div
+        className="drag-handle"
+        title="اسحب لتحريك البطاقة"
+        onPointerDown={(e) => startDrag(e, client)}
+      >
+        ⠿
+      </div>
+
+      <div className="card-header">
+        <div
+          className="card-title-row"
+          title="اسحب لتحريك البطاقة"
+          onPointerDown={(e) => startDrag(e, client)}
+        >
+          <span className="card-avatar">{client[0]}</span>
+          <span className="card-client-name">{client}</span>
+        </div>
+        <div className="card-meta">
+          <span className="badge badge-total">{list.length}</span>
+          {weighedCount > 0 && (
+            <span className="badge badge-weighed">⚖{weighedCount}</span>
+          )}
+          {cutCount > 0 && (
+            <span className="badge badge-cut">✂{cutCount}</span>
+          )}
+          {archivedCount > 0 && (
+            <span className="badge badge-archived">🗄{archivedCount}</span>
+          )}
+          {doneCount > 0 && (
+            <span className="badge badge-done">✓{doneCount}</span>
+          )}
+          {highlightCapital && (
+            <span className="badge badge-capital">العاصمة</span>
+          )}
+        </div>
+      </div>
+      {!readOnly && (
+        <>
+          <form className="quick-add-form" onSubmit={(e) => onSubmit(e, client)}>
+            <input
+              className="qa-design"
+              placeholder="التصميم"
+              value={qf.designName || ""}
+              onChange={(e) =>
+                setQuickForm((p) => ({
+                  ...p,
+                  [client]: { ...qf, designName: e.target.value },
+                }))
+              }
+            />
+            <input
+              className="qa-code"
+              placeholder="كود"
+              value={qf.code || ""}
+              onChange={(e) =>
+                setQuickForm((p) => ({
+                  ...p,
+                  [client]: { ...qf, code: e.target.value },
+                }))
+              }
+            />
+            <input
+              className="qa-weight"
+              type="number"
+              step="0.01"
+              min="0"
+              placeholder="وزن"
+              value={qf.weight || ""}
+              onChange={(e) =>
+                setQuickForm((p) => ({
+                  ...p,
+                  [client]: { ...qf, weight: e.target.value },
+                }))
+              }
+            />
+            <button type="submit" className="qa-btn">
+              +
+            </button>
+          </form>
+          <ArchiveHint
+            design={qf.designName}
+            code={qf.code}
+            onCopy={onCopyFile}
+          />
+        </>
+      )}
+      <div className="orders-list">
+        {list.length === 0 && <div className="empty-list">لا توجد طلبات</div>}
+        {list.map((o) => (
+          <OrderRow
+            key={o.id}
+            o={o}
+            onToggle={onToggle}
+            onArchive={onArchive}
+            onMenu={onMenu}
+            readOnly={readOnly}
+            archiveHit={archiveHits[orderKeyOf(o)] || null}
+            onCopyFile={onCopyFile}
+          />
+        ))}
+      </div>
+      <div className="card-footer">
+        <span>
+          {list.reduce((s, o) => s + parseFloat(o.weight || 0), 0).toFixed(2)}غ
+          مجموع
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// ─── Archive Search (inline toolbar dropdown — shows ALL matches) ─────────────
+function ArchiveSearch() {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [coords, setCoords] = useState(null);
+  const debounceRef = useRef(null);
+  const wrapRef = useRef(null);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (!query.trim()) {
+      setResults([]);
+      return;
+    }
+    debounceRef.current = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const res = await api.get("/archive/search", {
+          params: { q: query.trim() },
+        });
+        setResults(
+          res.data.success && Array.isArray(res.data.data) ? res.data.data : []
+        );
+      } catch {
+        setResults([]);
+      } finally {
+        setLoading(false);
+      }
+    }, 300);
+    return () => clearTimeout(debounceRef.current);
+  }, [query]);
+
+  // Close dropdown when clicking outside (checks both the input wrapper and the portal dropdown)
+  useEffect(() => {
+    const close = (e) => {
+      const insideInput = wrapRef.current && wrapRef.current.contains(e.target);
+      const insideDropdown = e.target.closest?.(".archive-dropdown");
+      if (!insideInput && !insideDropdown) setFocused(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, []);
+
+  const updateCoords = () => {
+    if (!inputRef.current) return;
+    const rect = inputRef.current.getBoundingClientRect();
+    setCoords({ top: rect.bottom + 6, left: rect.left, width: rect.width });
+  };
+
+  // Keep the dropdown glued to the input on scroll/resize while open
+  useEffect(() => {
+    if (!focused) return;
+    updateCoords();
+    window.addEventListener("scroll", updateCoords, true);
+    window.addEventListener("resize", updateCoords);
+    return () => {
+      window.removeEventListener("scroll", updateCoords, true);
+      window.removeEventListener("resize", updateCoords);
+    };
+  }, [focused]);
+
+  const showDropdown = focused && query.trim().length > 0 && coords;
+
+  return (
+    <div className="archive-search-wrap" ref={wrapRef}>
+      <input
+        ref={inputRef}
+        className="archive-search-input-inline"
+        placeholder="🔍 البحث في الأرشيف — اكتب الكود + الرقم أو رقم الملف..."
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onFocus={() => {
+          setFocused(true);
+          updateCoords();
+        }}
+      />
+      {showDropdown &&
+        ReactDOM.createPortal(
+          <div
+            className="archive-dropdown"
+            style={{
+              top: coords.top,
+              left: coords.left,
+              width: Math.max(coords.width, 360),
+            }}
+          >
+            {loading && <div className="archive-dropdown-msg">جاري البحث...</div>}
+            {!loading && results.length === 0 && (
+              <div className="archive-dropdown-msg archive-dropdown-empty">
+                ❌ لا توجد نتيجة لهذا الطلب
+              </div>
+            )}
+            {!loading && results.length > 0 && (
+              <>
+                <div className="archive-dropdown-head">
+                  <span className="adh-key">الكود + الرقم</span>
+                  <span className="adh-file">رقم الملف</span>
+                  <span className="adh-date">التاريخ</span>
+                </div>
+                {results.map((r, i) => (
+                  <div
+                    className="archive-dropdown-item"
+                    key={`${r.id ?? r.search_key}-${i}`}
+                  >
+                    <span className="archive-item-key mono">{r.search_key}</span>
+                    <span className="archive-item-file">{r.storage_file || "—"}</span>
+                    <span className="archive-item-date">
+                      {fmtArchiveDate(r.order_date)}
+                    </span>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}
+
+// ─── Full Archive Modal (3 columns: key / file / date) ────────────────────────
+function ArchiveModal({ onClose, addToast }) {
+  const [query, setQuery] = useState("");
+  const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const PAGE = 100;
+  const debounceRef = useRef(null);
+
+  const load = useCallback(
+    (q, offset) =>
+      api
+        .get("/archive/all", { params: { q: q.trim(), limit: PAGE, offset } })
+        .then((r) => r.data),
+    []
+  );
+
+  // initial load + reload on search
+  useEffect(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const data = await load(query, 0);
+        if (data.success) {
+          setRows(data.data);
+          setTotal(data.total);
+        }
+      } catch {
+        addToast("❌ تعذّر جلب الأرشيف", "error");
+      } finally {
+        setLoading(false);
+      }
+    }, 300);
+    return () => clearTimeout(debounceRef.current);
+  }, [query, load, addToast]);
+
+  const loadMore = async () => {
+    if (rows.length >= total || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const data = await load(query, rows.length);
+      if (data.success) setRows((prev) => [...prev, ...data.data]);
+    } catch {
+      /* silent */
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const onScroll = (e) => {
+    const el = e.target;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) loadMore();
+  };
+
+  const handleExportAll = async () => {
+    setExporting(true);
+    try {
+      const res = await api.get("/archive/all", {
+        params: { q: query.trim(), all: 1 },
+      });
+      if (res.data.success && res.data.data.length) {
+        exportArchiveToExcel(res.data.data);
+        addToast(`✅ تم تصدير ${res.data.data.length} سجل`);
+      } else {
+        addToast("لا توجد سجلات للتصدير", "error");
+      }
+    } catch {
+      addToast("❌ خطأ في التصدير", "error");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return ReactDOM.createPortal(
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="archive-modal-box" onClick={(e) => e.stopPropagation()}>
+        <div className="archive-modal-header">
+          <div className="archive-modal-title">
+            📚 الأرشيف الكامل
+            <span className="archive-modal-count">{total} سجل</span>
+          </div>
+          <button className="archive-modal-close" onClick={onClose} title="إغلاق">
+            ✕
+          </button>
+        </div>
+
+        <div className="archive-modal-toolbar">
+          <input
+            className="edit-input"
+            placeholder="🔍 بحث — الكود+الرقم أو رقم الملف..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            autoFocus
+          />
+          <button
+            className="btn-save-confirm archive-export-all-btn"
+            onClick={handleExportAll}
+            disabled={exporting}
+          >
+            {exporting ? "جاري التصدير..." : "⬇ تصدير الكل Excel"}
+          </button>
+        </div>
+
+        <div className="archive-modal-list" onScroll={onScroll}>
+          <div className="archive-modal-row archive-modal-row-head">
+            <span className="am-key">الكود + الرقم</span>
+            <span className="am-file">رقم الملف</span>
+            <span className="am-date">التاريخ</span>
+          </div>
+          {loading ? (
+            <div className="archive-dropdown-msg">جاري التحميل...</div>
+          ) : rows.length === 0 ? (
+            <div className="archive-dropdown-msg archive-dropdown-empty">
+              ❌ لا توجد سجلات
+            </div>
+          ) : (
+            rows.map((r, i) => (
+              <div className="archive-modal-row" key={`${r.id}-${i}`}>
+                <span className="am-key mono">{r.search_key}</span>
+                <span className="am-file">{r.storage_file || "—"}</span>
+                <span className="am-date">{fmtArchiveDate(r.order_date)}</span>
+              </div>
+            ))
+          )}
+          {loadingMore && (
+            <div className="archive-dropdown-msg">جاري تحميل المزيد...</div>
+          )}
+          {!loading && rows.length > 0 && rows.length < total && !loadingMore && (
+            <button className="archive-loadmore-btn" onClick={loadMore}>
+              تحميل المزيد ({rows.length}/{total})
+            </button>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+// ─── Sidebar ─────────────────────────────────────────────────────────────────
+function Sidebar({
+  todaySession,
+  sessions,
+  viewingDate,
+  onSelectDate,
+  onExport,
+  onSessionMenu,
+  isOpen,
+  onClose,
+}) {
+  const today = new Date().toLocaleDateString("sv-SE");
+
+  return (
+    <>
+      {isOpen && <div className="sidebar-overlay" onClick={onClose} />}
+      <aside className={`sidebar ${isOpen ? "sidebar-open" : ""}`}>
+        <div className="sidebar-today">
+          <div className="sidebar-today-label">
+            ملف اليوم
+            {todaySession && (
+              <span className="sidebar-today-code">
+                {" "}
+                — {todaySession.session_code}
+              </span>
+            )}
+          </div>
+          <button className="export-btn" onClick={() => onExport()} title="تصدير Excel">
+            ⬇ تصدير Excel
+          </button>
+        </div>
+        <div className="sidebar-history-label">السجل — 30 يوم</div>
+        <div className="sidebar-list">
+          {sessions.map((s) => {
+            const isActive = viewingDate === s.iso_date;
+            return (
+              <button
+                key={s.id}
+                className={`sidebar-item ${isActive ? "sidebar-item-active" : ""}`}
+                onClick={() => {
+                  onSelectDate(s.iso_date);
+                  onClose();
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (s.iso_date !== today) onSessionMenu(e.clientX, e.clientY, s);
+                }}
+              >
+                <span className="si-code">{s.session_code}</span>
+                <span className="si-meta">
+                  {s.order_count} طلب · {parseFloat(s.total_weight || 0).toFixed(1)}غ
+                </span>
+              </button>
+            );
+          })}
+          {sessions.length === 0 && (
+            <div className="sidebar-empty">لا توجد سجلات</div>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}
+
+// ─── Main App ────────────────────────────────────────────────────────────────
+export default function App() {
+  const [orders, setOrders] = useState([]);
+  const [sessions, setSessions] = useState([]);
+  const [todaySession, setTodaySession] = useState(null);
+  const [viewingDate, setViewingDate] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [toasts, setToasts] = useState([]);
+  const [confirmItem, setConfirmItem] = useState(null);
+  const [editOrder, setEditOrder] = useState(null);
+  const [ctxMenu, setCtxMenu] = useState(null); // { x, y, items }
+  const [search, setSearch] = useState("");
+  const [filterRegion, setFilterRegion] = useState("الكل");
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+
+  // ─── Theme (light / dark) ───
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("jewelry-theme") || "light";
+    } catch {
+      return "light";
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("jewelry-theme", theme);
+    } catch {
+      /* ignore */
+    }
+  }, [theme]);
+
+  const toggleTheme = () =>
+    setTheme((t) => (t === "light" ? "dark" : "light"));
+
+  const [mainForm, setMainForm] = useState({
+    clientName: "",
+    designName: "",
+    code: "",
+    weight: "",
+  });
+  const [quickForm, setQuickForm] = useState({});
+
+  const toastId = useRef(0);
+  const today = new Date().toLocaleDateString("sv-SE");
+  const isReadOnly = viewingDate !== null && viewingDate !== today;
+
+  const addToast = useCallback((msg, type = "success") => {
+    const id = ++toastId.current;
+    setToasts((t) => [...t, { id, msg, type }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3000);
+  }, []);
+
+  const removeToast = (id) => setToasts((t) => t.filter((x) => x.id !== id));
+
+  // ─── Card layout: free drag & drop between columns ───
+  const layoutDate = viewingDate || today;
+  const colCount = useColumnCount();
+  const [columns, setColumns] = useState([]); // [[client, ...] per column]
+  const [layoutFor, setLayoutFor] = useState(null); // date the columns belong to
+  const gridRef = useRef(null);
+  const columnsRef = useRef(columns);
+  columnsRef.current = columns;
+  const groupedRef = useRef({});
+  const { drag, dropTarget, startDrag } = useCardDrag({
+    gridRef,
+    columnsRef,
+    groupedRef,
+    setColumns,
+  });
+
+  // ─── Archive file codes for the current orders (auto lookup) ───
+  const [archiveHits, setArchiveHits] = useState({});
+  const copyFile = useCallback(
+    async (file) => {
+      if (!file) return;
+      const ok = await copyToClipboard(String(file));
+      addToast(
+        ok ? `✅ تم نسخ رقم الملف: ${file}` : "❌ تعذّر النسخ",
+        ok ? "success" : "error"
+      );
+    },
+    [addToast]
+  );
+
+  const fetchSessions = useCallback(async () => {
+    try {
+      const [todayRes, listRes] = await Promise.all([
+        api.get("/sessions/today"),
+        api.get("/sessions"),
+      ]);
+      if (todayRes.data.success) setTodaySession(todayRes.data.data);
+      if (listRes.data.success) setSessions(listRes.data.data);
+    } catch {
+      /* silent */
+    }
+  }, []);
+
+  const fetchOrders = useCallback(
+    async (date = null) => {
+      try {
+        const targetDate = date || today;
+        const res = await api.get("/orders", { params: { date: targetDate } });
+        if (res.data.success) {
+          setOrders(res.data.data);
+        }
+      } catch {
+        addToast("تعذّر الاتصال بالخادم", "error");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [addToast, today]
+  );
+
+  useEffect(() => {
+    fetchSessions();
+    fetchOrders();
+    const iv = setInterval(() => {
+      fetchSessions();
+      fetchOrders(viewingDate);
+    }, 20000);
+    return () => clearInterval(iv);
+  }, [fetchSessions, fetchOrders, viewingDate]);
+
+  const handleSelectDate = (isoDate) => {
+    setViewingDate(isoDate === today ? null : isoDate);
+    setSearch("");
+    fetchOrders(isoDate);
+  };
+
+  const handleMainSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post("/orders", mainForm);
+      setMainForm({ clientName: "", designName: "", code: "", weight: "" });
+      await fetchOrders(today);
+      await fetchSessions();
+      addToast("✅ تم إضافة الطلب");
+    } catch {
+      addToast("❌ خطأ في الحفظ", "error");
+    }
+  };
+
+  const handleQuickSubmit = async (e, client) => {
+    e.preventDefault();
+    const qf = quickForm[client] || {};
+    try {
+      await api.post("/orders", {
+        clientName: client,
+        designName: qf.designName,
+        code: qf.code,
+        weight: qf.weight,
+      });
+      setQuickForm((p) => ({ ...p, [client]: {} }));
+      await fetchOrders(today);
+      await fetchSessions();
+      addToast("✅ تم إضافة الطلب");
+    } catch {
+      addToast("❌ خطأ في الحفظ", "error");
+    }
+  };
+
+  const toggleStatus = async (id, field, val) => {
+    try {
+      await api.patch(`/orders/${id}/status`, {
+        [field]: val === 0 || val === false || !val ? 1 : 0,
+      });
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === id
+            ? { ...o, [field]: val === 0 || val === false || !val ? 1 : 0 }
+            : o
+        )
+      );
+    } catch {
+      addToast("❌ خطأ في التحديث", "error");
+    }
+  };
+
+  const toggleArchive = async (order) => {
+    const newVal = order.is_archived ? 0 : 1;
+    // تحديث فوري للواجهة
+    setOrders((prev) =>
+      prev.map((o) => (o.id === order.id ? { ...o, is_archived: newVal } : o))
+    );
+    try {
+      await api.patch(`/orders/${order.id}/archive`, { archived: newVal });
+      addToast(newVal ? "🗄 أُضيف إلى الأرشيف" : "↩️ أُزيل من الأرشيف");
+    } catch {
+      // تراجع عند الفشل
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id ? { ...o, is_archived: order.is_archived } : o
+        )
+      );
+      addToast("❌ خطأ في الأرشفة", "error");
+    }
+  };
+
+  const deleteOrder = async () => {
+    if (!confirmItem?.id) return;
+    try {
+      await api.delete(`/orders/${confirmItem.id}`);
+      setOrders((p) => p.filter((o) => o.id !== confirmItem.id));
+      await fetchSessions();
+      addToast("🗑️ تم الحذف");
+    } catch {
+      addToast("❌ خطأ في الحذف", "error");
+    } finally {
+      setConfirmItem(null);
+    }
+  };
+
+  const deleteSession = async () => {
+    if (!confirmItem?.sessionId) return;
+    try {
+      await api.delete(`/sessions/${confirmItem.sessionId}`);
+      await fetchSessions();
+      if (viewingDate === confirmItem.isoDate) {
+        setViewingDate(null);
+        fetchOrders(today);
+      }
+      addToast("🗑️ تم حذف الملف");
+    } catch (err) {
+      addToast(err.response?.data?.message || "❌ خطأ في الحذف", "error");
+    } finally {
+      setConfirmItem(null);
+    }
+  };
+
+  const handleEditSave = async (id, form) => {
+    try {
+      await api.patch(`/orders/${id}/edit`, {
+        design: form.design,
+        code: form.code,
+        weight: form.weight,
+        // unchanged client — sent so old backends keep the order on its card
+        client_name: form.client_name,
+      });
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === id
+            ? {
+                ...o,
+                design: (form.design || "").trim(),
+                code: (form.code || "").trim(),
+                weight: parseFloat(form.weight) || 0,
+              }
+            : o
+        )
+      );
+      await fetchSessions();
+      addToast("✅ تم التعديل");
+    } catch {
+      addToast("❌ خطأ في التعديل", "error");
+    } finally {
+      setEditOrder(null);
+    }
+  };
+
+  const handleExport = async (session = null) => {
+    // Exporting a specific past session (from the sidebar context menu)
+    if (session) {
+      try {
+        const res = await api.get("/orders", {
+          params: { date: session.iso_date },
+        });
+        const ok = exportToExcel(res.data.data, session.session_code);
+        ok
+          ? addToast("✅ تم التصدير")
+          : addToast("لا توجد طلبات في هذا الملف", "error");
+      } catch {
+        addToast("❌ خطأ في التصدير", "error");
+      }
+      return;
+    }
+    // Export current view
+    const sessionForExport = viewingDate
+      ? sessions.find((s) => s.iso_date === viewingDate)
+      : todaySession;
+    if (!sessionForExport) {
+      addToast("لا يوجد ملف للتصدير", "error");
+      return;
+    }
+    const ok = exportToExcel(orders, sessionForExport.session_code);
+    ok ? addToast("✅ تم التصدير") : addToast("لا توجد طلبات للتصدير", "error");
+  };
+
+  // ─── Order context menu (right-click / click on an order row) ───
+  const handleOrderMenu = ({ x, y, order }) => {
+    setCtxMenu({
+      x,
+      y,
+      items: [
+        { label: "✏️ تعديل الطلب", action: () => setEditOrder(order) },
+        {
+          label: "🗑 حذف الطلب",
+          danger: true,
+          action: () => setConfirmItem(order),
+        },
+      ],
+    });
+  };
+
+  // ─── Session context menu (right-click on a past session in sidebar) ───
+  const handleSessionMenu = (x, y, session) => {
+    setCtxMenu({
+      x,
+      y,
+      items: [
+        { label: "⬇ تصدير Excel", action: () => handleExport(session) },
+        {
+          label: "🗑 حذف الملف",
+          danger: true,
+          action: () =>
+            setConfirmItem({
+              sessionId: session.id,
+              isoDate: session.iso_date,
+              message: `حذف ملف ${session.session_code} وجميع طلباته؟`,
+            }),
+        },
+      ],
+    });
+  };
+
+  // ─── Card layout: load per-day saved order, sync with clients, persist ───
+  useEffect(() => {
+    const saved = loadSavedLayout(layoutDate);
+    setColumns(saved || []);
+    setLayoutFor(layoutDate);
+  }, [layoutDate]);
+
+  useEffect(() => {
+    if (!orders.length) return; // don't touch the layout before orders load
+    const clients = [...new Set(orders.map((o) => o.client_name))];
+    setColumns((prev) => reconcileColumns(prev, clients, colCount));
+  }, [orders, colCount]);
+
+  useEffect(() => {
+    if (layoutFor !== layoutDate || !columns.length) return;
+    try {
+      localStorage.setItem(LAYOUT_KEY(layoutDate), JSON.stringify(columns));
+    } catch {
+      /* ignore */
+    }
+  }, [columns, layoutFor, layoutDate]);
+
+  // ─── Archive file codes for the current orders (exact design+code match) ───
+  const orderKeysStr = [...new Set(orders.map((o) => orderKeyOf(o)))]
+    .filter((k) => k && k.length >= 2)
+    .sort()
+    .join("\u0000");
+
+  useEffect(() => {
+    if (!orderKeysStr) {
+      setArchiveHits({});
+      return;
+    }
+    const keys = orderKeysStr.split("\u0000");
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const hits = {};
+      // Preferred: one batch request (new backend)
+      try {
+        const res = await api.post("/archive/lookup", { keys });
+        if (cancelled) return;
+        if (res.data?.success && res.data.data) {
+          for (const [k, arr] of Object.entries(res.data.data)) {
+            if (Array.isArray(arr) && arr.length) {
+              hits[k] = {
+                file: arr[0].storage_file,
+                date: arr[0].order_date,
+                count: arr.length,
+              };
+            }
+          }
+          setArchiveHits(hits);
+          return;
+        }
+      } catch {
+        /* backend without /archive/lookup → fallback below */
+      }
+      if (cancelled) return;
+      // Fallback: exact search per key (works with the deployed backend)
+      try {
+        const results = await Promise.all(
+          keys.map((k) =>
+            api
+              .get("/archive/search", { params: { q: k } })
+              .catch(() => null)
+          )
+        );
+        if (cancelled) return;
+        results.forEach((r, i) => {
+          const rows = r?.data?.data || [];
+          const exact = rows.filter((row) => row.search_key === keys[i]);
+          if (exact.length) {
+            hits[keys[i]] = {
+              file: exact[0].storage_file,
+              date: exact[0].order_date,
+              count: exact.length,
+            };
+          }
+        });
+        setArchiveHits(hits);
+      } catch {
+        /* silent */
+      }
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [orderKeysStr]);
+
+  // ─── Filter ───
+  const filtered = orders.filter((o) => {
+    const matchSearch =
+      !search ||
+      o.client_name.includes(search) ||
+      o.design.includes(search) ||
+      o.code.includes(search);
+    const matchRegion =
+      filterRegion === "الكل" ||
+      (filterRegion === "العاصمة" && isCapitalClient(o.client_name)) ||
+      (filterRegion === "سطيف" && !isCapitalClient(o.client_name));
+    return matchSearch && matchRegion;
+  });
+
+  const grouped = filtered.reduce((acc, o) => {
+    if (!acc[o.client_name]) acc[o.client_name] = [];
+    acc[o.client_name].push(o);
+    return acc;
+  }, {});
+  groupedRef.current = grouped;
+
+  // Cards in the user's saved order (columns flattened) — used for the count
+  const flatVisible = columns.flatMap((col) => col.filter((c) => grouped[c]));
+
+  const totalWeight = orders.reduce((s, o) => s + parseFloat(o.weight || 0), 0);
+  const drawnTotal = orders.filter((o) => o.is_drawn).length;
+
+  const viewingSession = viewingDate
+    ? sessions.find((s) => s.iso_date === viewingDate)
+    : todaySession;
+
+  return (
+    <div className="app">
+      <Toast toasts={toasts} removeToast={removeToast} />
+      {drag &&
+        ReactDOM.createPortal(
+          <div className="drag-ghost" style={{ left: drag.x, top: drag.y }}>
+            <span className="drag-ghost-avatar">{drag.client[0]}</span>
+            <span className="drag-ghost-name">{drag.client}</span>
+            <span className="drag-ghost-grip">⠿</span>
+          </div>,
+          document.body
+        )}
+      {ctxMenu && (
+        <CtxMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={ctxMenu.items}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
+      <ConfirmModal
+        item={confirmItem}
+        onConfirm={confirmItem?.sessionId ? deleteSession : deleteOrder}
+        onCancel={() => setConfirmItem(null)}
+      />
+      {/* Mount the modal only while editing so it always opens with the
+          order's real values (this was the edit bug). */}
+      {editOrder && (
+        <EditModal
+          key={`edit-${editOrder.id}`}
+          item={editOrder}
+          onSave={handleEditSave}
+          onCancel={() => setEditOrder(null)}
+        />
+      )}
+      {archiveOpen && (
+        <ArchiveModal
+          onClose={() => setArchiveOpen(false)}
+          addToast={addToast}
+        />
+      )}
+
+      {/* ── HEADER ── */}
+      <header className="app-header">
+        <button
+          className="mobile-menu-btn"
+          onClick={() => setSidebarOpen((v) => !v)}
+          title="السجل"
+        >
+          ☰
+        </button>
+        <button
+          className="theme-toggle-btn"
+          onClick={toggleTheme}
+          title={theme === "light" ? "الوضع الليلي" : "الوضع النهاري"}
+        >
+          {theme === "light" ? "🌙" : "☀️"}
+        </button>
+        <div className="header-brand">
+          <span className="brand-icon">💎</span>
+          <div>
+            <h1>تتبع الطلبات</h1>
+            <span className="brand-sub">
+              {new Date().toLocaleDateString("ar-DZ", {
+                weekday: "long",
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+              })}
+            </span>
+          </div>
+        </div>
+
+        {!isReadOnly && (
+          <div className="main-form-wrap">
+            <form className="main-form" onSubmit={handleMainSubmit}>
+              <input
+                className="mf-input"
+                placeholder="اسم العميل"
+                value={mainForm.clientName}
+                onChange={(e) =>
+                  setMainForm({ ...mainForm, clientName: e.target.value })
+                }
+                required
+              />
+              <input
+                className="mf-input mf-design"
+                placeholder="التصميم (اختياري)"
+                value={mainForm.designName}
+                onChange={(e) =>
+                  setMainForm({ ...mainForm, designName: e.target.value })
+                }
+              />
+              <input
+                className="mf-input mf-sm"
+                placeholder="الكود"
+                value={mainForm.code}
+                onChange={(e) =>
+                  setMainForm({ ...mainForm, code: e.target.value })
+                }
+              />
+              <input
+                className="mf-input mf-sm"
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="وزن"
+                value={mainForm.weight}
+                onChange={(e) =>
+                  setMainForm({ ...mainForm, weight: e.target.value })
+                }
+              />
+              <button type="submit" className="mf-btn">
+                + إضافة
+              </button>
+            </form>
+            <ArchiveHint
+              design={mainForm.designName}
+              code={mainForm.code}
+              onCopy={copyFile}
+            />
+          </div>
+        )}
+
+        {isReadOnly && (
+          <div className="readonly-banner">
+            👁 عرض: {viewingSession?.session_code} — للقراءة فقط
+          </div>
+        )}
+
+        <div className="header-end">
+          <div className="stats-row">
+            <div className="stat-pill">
+              <span className="stat-val">{orders.length}</span>
+              <span className="stat-lbl">طلب</span>
+            </div>
+            <div className="stat-pill stat-drawn">
+              <span className="stat-val">●{drawnTotal}</span>
+              <span className="stat-lbl">رسم</span>
+            </div>
+            <div className="stat-pill stat-weight">
+              <span className="stat-val">{totalWeight.toFixed(1)}</span>
+              <span className="stat-lbl">جرام</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Add Form */}
+      {!isReadOnly && (
+        <div className="mobile-add-bar">
+          <form className="mobile-form" onSubmit={handleMainSubmit}>
+            <div className="mobile-form-row">
+              <input
+                className="mf-input"
+                placeholder="اسم العميل"
+                value={mainForm.clientName}
+                onChange={(e) =>
+                  setMainForm({ ...mainForm, clientName: e.target.value })
+                }
+                required
+              />
+              <input
+                className="mf-input mf-design"
+                placeholder="التصميم"
+                value={mainForm.designName}
+                onChange={(e) =>
+                  setMainForm({ ...mainForm, designName: e.target.value })
+                }
+              />
+            </div>
+            <div className="mobile-form-row">
+              <input
+                className="mf-input mf-sm"
+                placeholder="الكود"
+                value={mainForm.code}
+                onChange={(e) =>
+                  setMainForm({ ...mainForm, code: e.target.value })
+                }
+              />
+              <input
+                className="mf-input mf-sm"
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="وزن"
+                value={mainForm.weight}
+                onChange={(e) =>
+                  setMainForm({ ...mainForm, weight: e.target.value })
+                }
+              />
+              <button type="submit" className="mf-btn">
+                +
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ── BODY ── */}
+      <div className="body-row">
+        <Sidebar
+          todaySession={todaySession}
+          sessions={sessions}
+          viewingDate={viewingDate || today}
+          onSelectDate={handleSelectDate}
+          onExport={handleExport}
+          onSessionMenu={handleSessionMenu}
+          isOpen={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+        />
+        <div className="main-content">
+          <div className="toolbar">
+            <input
+              className="search-input"
+              placeholder="🔍 بحث..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <div className="filter-btns">
+              {["الكل", "سطيف", "العاصمة"].map((r) => (
+                <button
+                  key={r}
+                  className={`filter-btn ${filterRegion === r ? "active" : ""} ${r === "العاصمة" ? "filter-btn-capital" : ""}`}
+                  onClick={() => setFilterRegion(r)}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <ArchiveSearch />
+            <button
+              className="archive-open-btn"
+              onClick={() => setArchiveOpen(true)}
+              title="فتح الأرشيف الكامل"
+            >
+              📚 الأرشيف الكامل
+            </button>
+            <span className="client-count">
+              {flatVisible.length} عميل
+            </span>
+          </div>
+          <div className="cards-scroll">
+            {loading ? (
+              <div className="loading-state">
+                <div className="spinner" />
+                <span>جاري التحميل...</span>
+              </div>
+            ) : flatVisible.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-icon">📋</span>
+                <p>{search ? "لا نتائج مطابقة" : "لا توجد طلبات"}</p>
+              </div>
+            ) : (
+              <div className="cards-grid" ref={gridRef}>
+                {columns.map((colArr, ci) => {
+                  const visible = colArr.filter((c) => grouped[c]);
+                  const noDrag = drag
+                    ? colArr.filter((c) => c !== drag.client)
+                    : colArr;
+                  const isTargetCol = !!dropTarget && dropTarget.col === ci;
+                  let indicatorPlaced = false;
+                  return (
+                    <div
+                      key={ci}
+                      className={`cards-column ${
+                        isTargetCol ? "drop-target-col" : ""
+                      }`}
+                    >
+                      {visible.map((c) => {
+                        const showIndicator =
+                          isTargetCol &&
+                          !indicatorPlaced &&
+                          c !== drag?.client &&
+                          noDrag.indexOf(c) >= dropTarget.idx;
+                        if (showIndicator) indicatorPlaced = true;
+                        return (
+                          <Fragment key={c}>
+                            {showIndicator && (
+                              <div className="drop-indicator" />
+                            )}
+                            <ClientCard
+                              client={c}
+                              list={grouped[c]}
+                              quickForm={quickForm}
+                              setQuickForm={setQuickForm}
+                              onSubmit={handleQuickSubmit}
+                              onToggle={toggleStatus}
+                              onArchive={toggleArchive}
+                              onMenu={handleOrderMenu}
+                              readOnly={isReadOnly}
+                              isCapital={isCapitalClient(c)}
+                              filterRegion={filterRegion}
+                              archiveHits={archiveHits}
+                              onCopyFile={copyFile}
+                              isDragOrigin={drag?.client === c}
+                              startDrag={startDrag}
+                            />
+                          </Fragment>
+                        );
+                      })}
+                      {isTargetCol && !indicatorPlaced && (
+                        <div className="drop-indicator" />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
