@@ -47,12 +47,11 @@
     --order-item-drawn: #fdf2f2;
     --order-code-bg: #f0ece7;
 
-    /* inside-app topography (kept very quiet in light mode) */
-    --topo-line: rgba(180, 133, 71, 0.13);
-    --topo-glow: rgba(184, 129, 58, 0.08);
-    /* glossy sheen band (blur softens, so slightly stronger alpha) */
-    --sheen-line: rgba(255, 255, 255, 0);
-    --sheen-peak: rgba(255, 255, 255, 0.6);
+    /* inside-app glossy light pools — quiet, warm, light mode */
+    --glow-a: rgba(184, 129, 58, 0.12);
+    --glow-b: rgba(214, 178, 118, 0.14);
+    --glow-c: rgba(180, 133, 71, 0.07);
+    --glow-sheen: rgba(255, 253, 248, 0.55);
 }
 
 /* ─── Design Tokens — Dark Mode ──────────────────────────────────────────── */
@@ -97,12 +96,11 @@
     --order-item-drawn: #2a1e1e;
     --order-code-bg: #2e2a26;
 
-    /* inside-app topography (kept very quiet in dark mode) */
-    --topo-line: rgba(201, 146, 63, 0.12);
-    --topo-glow: rgba(201, 146, 63, 0.07);
-    /* glossy sheen band — warm candlelight in dark mode */
-    --sheen-line: rgba(232, 179, 96, 0);
-    --sheen-peak: rgba(232, 179, 96, 0.42);
+    /* inside-app glossy light pools — warm candlelight in dark mode */
+    --glow-a: rgba(201, 146, 63, 0.1);
+    --glow-b: rgba(232, 179, 96, 0.08);
+    --glow-c: rgba(201, 146, 63, 0.05);
+    --glow-sheen: rgba(255, 240, 214, 0.05);
 }
 
 /* ─── Reset ──────────────────────────────────────────────────────────────── */
@@ -587,114 +585,68 @@ input[type="number"] {
     border-radius: 3px;
 }
 
-/* ─── Inside-app topography — the login background's quiet sibling ──────────
-   Same family as .login-topo but tuned down for working hours: fainter
-   lines (theme-aware), ~2× slower drift, no scaling/rotation, fades in
-   gently on mount, and now with a soft glossy finish — the contours are
-   gently blurred (soft-focus, never sharp) and a very slow light sheen
-   sweeps across like a polished surface. Pure texture, never in front,
-   never loud. */
-.app-topo {
+/* ─── Inside-app background — glossy "liquid light", still as glass ─────────
+   The 2026 / Apple-style finish: zero contour lines and zero motion. Three
+   pools of golden light, heavily soft-focused, melt into one smooth glossy
+   wash, and a still glass sheen from the top completes the polished look.
+   It fades in once on load, then never moves again — pure atmosphere,
+   never noise. Theme-aware in both light and dark. */
+.app-glow {
     position: absolute;
     inset: -8%;
     z-index: 0;
     pointer-events: none;
-    animation: appTopoFadeIn 1.4s ease-out both;
+    overflow: hidden;
+    animation: appGlowFadeIn 1.6s ease-out both;
 }
-.app-topo-layer {
+.app-glow-pool {
     position: absolute;
-    inset: -6%;
-    will-change: transform;
+    border-radius: 50%;
+    /* soft-focus: the blur rasterizes once, then the layer stays still */
+    filter: blur(60px);
 }
-.app-topo-layer svg {
-    width: 100%;
-    height: 100%;
-    display: block;
-    /* the glossy blur — soft focus; the filter rasterizes once per layer
-       and only the parent layer's transform animates (GPU friendly) */
-    filter: blur(1.7px);
+.app-glow-pool-a {
+    top: -30%;
+    right: -12%;
+    width: min(68vw, 980px);
+    height: min(58vw, 840px);
+    background: radial-gradient(closest-side, var(--glow-a), transparent 72%);
 }
-.app-topo path {
-    fill: none;
-    stroke: var(--topo-line);
-    stroke-width: 1.1;
+.app-glow-pool-b {
+    bottom: -26%;
+    left: -14%;
+    width: min(58vw, 860px);
+    height: min(48vw, 720px);
+    background: radial-gradient(closest-side, var(--glow-b), transparent 74%);
+    opacity: 0.85;
 }
-.app-topo-layer-1 { animation: appTopoDrift1 130s ease-in-out infinite alternate; }
-.app-topo-layer-2 { animation: appTopoDrift2 165s ease-in-out infinite alternate; }
-.app-topo-layer-3 { animation: appTopoDrift3 145s ease-in-out infinite alternate; opacity: 0.8; }
-
-@keyframes appTopoDrift1 {
-    from { transform: translate(0, 0); }
-    to   { transform: translate(14px, -10px); }
+.app-glow-pool-c {
+    top: 32%;
+    left: 30%;
+    width: min(44vw, 640px);
+    height: min(36vw, 520px);
+    background: radial-gradient(closest-side, var(--glow-c), transparent 76%);
+    opacity: 0.75;
 }
-@keyframes appTopoDrift2 {
-    from { transform: translate(0, 0); }
-    to   { transform: translate(-12px, 9px); }
+/* a still, glassy top light — the final polished-surface touch */
+.app-glow-sheen {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(168deg, var(--glow-sheen) 0%, transparent 34%);
 }
-@keyframes appTopoDrift3 {
-    from { transform: translate(0, 0); }
-    to   { transform: translate(9px, 11px); }
-}
-@keyframes appTopoFadeIn {
+@keyframes appGlowFadeIn {
     from { opacity: 0; }
     to   { opacity: 1; }
 }
 
-/* one barely-there golden breath in the corner */
-.app-topo-glow {
-    position: absolute;
-    top: -240px;
-    right: -200px;
-    width: 620px;
-    height: 620px;
-    border-radius: 50%;
-    background: radial-gradient(closest-side, var(--topo-glow), transparent 72%);
-}
-
-/* glossy sheen — a wide, soft band of light drifting across very slowly */
-.app-topo-sheen {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    opacity: 0.8;
-}
-.app-topo-sheen::before {
-    content: "";
-    position: absolute;
-    top: -40%;
-    left: -60%;
-    width: 55%;
-    height: 180%;
-    background: linear-gradient(
-        100deg,
-        transparent 0%,
-        var(--sheen-line) 46%,
-        var(--sheen-peak) 50%,
-        var(--sheen-line) 54%,
-        transparent 100%
-    );
-    transform: rotate(14deg);
-    animation: appTopoSheen 52s ease-in-out infinite;
-}
-@keyframes appTopoSheen {
-    0%   { transform: rotate(14deg) translateX(-10%); }
-    85%  { transform: rotate(14deg) translateX(320%); }
-    100% { transform: rotate(14deg) translateX(320%); }
-}
-
-/* calmer still on small screens */
+/* a touch quieter on small screens */
 @media (max-width: 768px) {
-    .app-topo { opacity: 0.75; }
-    .app-topo-sheen { display: none; }
+    .app-glow { opacity: 0.8; }
 }
 
 /* respect users who turned animations off (login page too) */
 @media (prefers-reduced-motion: reduce) {
-    .app-topo,
-    .app-topo-layer-1,
-    .app-topo-layer-2,
-    .app-topo-layer-3,
-    .app-topo-sheen::before { animation: none; }
+    .app-glow { animation: none; }
     .topo-group-a,
     .topo-group-b,
     .topo-group-c { animation: none; }

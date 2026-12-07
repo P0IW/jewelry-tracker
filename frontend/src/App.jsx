@@ -259,34 +259,19 @@ function LoginPage({ onLogin }) {
   );
 }
 
-// ─── Inside-app background — the same topography, whisper-quiet ──────────────
-// Same contour generator as the login page, tuned for working hours:
-// fainter lines, ~2× slower drift, no scaling/rotation — a calm texture
-// behind the orders that you only notice when you look for it.
-// Glossy version: each hill is its own layer whose blur filter is rasterized
-// once; only the layer's transform animates afterwards (GPU-cheap), plus a
-// very slow light sheen sweeping across for a soft "polished surface" feel.
-// Computed once at module level (static seeds → static paths).
-const APP_TOPO_HILLS = [
-  { cls: "app-topo-layer app-topo-layer-1", paths: topoContours(320, 800, 440, 3.4, 8) },
-  { cls: "app-topo-layer app-topo-layer-2", paths: topoContours(1180, 170, 390, 6.2, 7) },
-  { cls: "app-topo-layer app-topo-layer-3", paths: topoContours(740, 470, 250, 4.8, 6) },
-];
-
-function AppTopo() {
+// ─── Inside-app background — glossy "liquid light", still as glass ───────────
+// The 2026 / Apple-style finish: no contour lines and no motion at all.
+// Three pools of golden light, heavily soft-focused and theme-aware, melt
+// into one smooth glossy wash, completed by a still glass sheen at the top.
+// It fades in once when the app loads, then never moves again — a clean,
+// professional surface that stays out of the way.
+function AppGlow() {
   return (
-    <div className="app-topo" aria-hidden="true">
-      <div className="app-topo-glow" />
-      <div className="app-topo-sheen" />
-      {APP_TOPO_HILLS.map((h) => (
-        <div key={h.cls} className={h.cls}>
-          <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
-            {h.paths.map((d, i) => (
-              <path key={i} d={d} />
-            ))}
-          </svg>
-        </div>
-      ))}
+    <div className="app-glow" aria-hidden="true">
+      <div className="app-glow-pool app-glow-pool-a" />
+      <div className="app-glow-pool app-glow-pool-b" />
+      <div className="app-glow-pool app-glow-pool-c" />
+      <div className="app-glow-sheen" />
     </div>
   );
 }
@@ -346,7 +331,7 @@ const TOUR_STEPS = [
   {
     target: ".archive-search-wrap",
     title: "البحث في الأرشيف",
-    body: "اكتب اسم التصميم + الكود (مثلاً: خاتم12) ليظهر بجانب الطلب آخر رقم ملف من الأرشيف.\nنقرة على الرقم = نسخه.\nالزر الأيمن عليه = كل أرقام الملفات القديمة، جاهزة للنسخ.",
+    body: "اكتب اسم التصميم + الكود (مثلاً: عائشة469) ليظهر بجانب الطلب آخر رقم ملف من الأرشيف.\nنقرة على الرقم = نسخه.\nالزر الأيمن عليه = كل أرقام الملفات القديمة، جاهزة للنسخ.",
   },
   {
     target: ".archive-open-btn",
@@ -3006,7 +2991,7 @@ export default function App() {
           onClose={() => setSidebarOpen(false)}
         />
         <div className="main-content">
-          <AppTopo />
+          <AppGlow />
           <div className="toolbar">
             <input
               className="search-input"
