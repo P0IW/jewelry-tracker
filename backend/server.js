@@ -350,6 +350,37 @@ function todayISO() {
   return new Date().toLocaleDateString("sv-SE", { timeZone: "Etc/GMT" });
 }
 
+// ─── Archive ordering: the number inside the file code is its true age ────────
+// The HIGHER the number, the NEWER the file ("07122026.3200" → 3200). It is
+// the source of truth — dates can be missing or unreliable in the imported
+// archive, but the number never lies. Numberless codes ("أرشيف2024-قديم")
+// count as the oldest. Date and updated_at only break ties.
+function fileSeqOf(file) {
+  const s = String(file || "").trim();
+  const tail = s.includes(".")
+    ? s.slice(s.lastIndexOf(".") + 1)
+    : s;
+  return /^\d+$/.test(tail) ? Number(tail) : null;
+}
+
+function cmpArchiveNewest(a, b) {
+  const an = fileSeqOf(a.storage_file);
+  const bn = fileSeqOf(b.storage_file);
+  if (an !== null || bn !== null) {
+    if (an === null) return 1; // no number = oldest → last
+    if (bn === null) return -1;
+    if (an !== bn) return bn - an; // higher number = newer → first
+  }
+  const ad = String(a.order_date || "").trim();
+  const bd = String(b.order_date || "").trim();
+  if (ad !== bd) {
+    if (!ad) return 1;
+    if (!bd) return -1;
+    return bd.localeCompare(ad);
+  }
+  return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+}
+
 async function getOrCreateSession(isoDate) {
   const { data: existing, error: selErr } = await supabase
     .from("sessions")
@@ -937,6 +968,8 @@ app.get("/api/archive/search", async (req, res) => {
     if (exErr) throw exErr;
 
     if (exactRows?.length) {
+      // newest first: the file-code number decides (higher = newer)
+      exactRows.sort(cmpArchiveNewest);
       return res.json({ success: true, mode: "list", data: exactRows });
     }
 
@@ -963,6 +996,8 @@ app.get("/api/archive/search", async (req, res) => {
       rows = [...rows, ...(containsRows || [])];
     }
 
+    // newest first: the file-code number decides (higher = newer)
+    rows.sort(cmpArchiveNewest);
     res.json({ success: true, mode: "list", data: rows });
   } catch (err) {
     console.error(err);
@@ -997,6 +1032,8 @@ app.post("/api/archive/lookup", async (req, res) => {
         updated_at: r.updated_at,
       });
     }
+    // newest first per key: the file-code number decides (higher = newer)
+    for (const k of Object.keys(map)) map[k].sort(cmpArchiveNewest);
     res.json({ success: true, data: map });
   } catch (err) {
     console.error(err);
@@ -1026,6 +1063,9 @@ app.get("/api/archive/all", async (req, res) => {
 
     const { data: rows, count, error } = await query;
     if (error) throw error;
+
+    // newest first: the file-code number decides (higher = newer)
+    (rows || []).sort(cmpArchiveNewest);
 
     res.json({
       success: true,

@@ -596,10 +596,29 @@ function GuidedTour({ onClose }) {
 const orderKeyOf = (o) =>
   `${(o.design || "").trim()}${(o.code || "").trim()}`.trim();
 
-/** Sort archive rows LATEST-first (newest date on top). Rows without a date
- *  (the old imported archive) are treated as the oldest, so what the user
- *  sees next to an order is always the LATEST file number. */
+/** The number inside a file code is the file's true age: the HIGHER the
+ *  number, the NEWER the file ("07122026.3200" → 3200, "أرشيف2024-قديم" →
+ *  no number = oldest). It is the source of truth — dates can be missing or
+ *  unreliable in the imported archive, but the number never lies. */
+const fileSeqOf = (file) => {
+  const s = String(file || "").trim();
+  const tail = s.includes(".")
+    ? s.slice(s.lastIndexOf(".") + 1)
+    : s;
+  return /^\d+$/.test(tail) ? Number(tail) : null;
+};
+
+/** Sort archive rows LATEST-first. The file-code number decides — higher
+ *  number = newer file = first. Date and updated_at only break ties (two
+ *  files of the same day-file, or numberless imported codes). */
 const cmpArchiveRows = (a, b) => {
+  const an = fileSeqOf(a.storage_file);
+  const bn = fileSeqOf(b.storage_file);
+  if (an !== null || bn !== null) {
+    if (an === null) return 1; // no number = oldest → last
+    if (bn === null) return -1;
+    if (an !== bn) return bn - an; // higher number = newer → first
+  }
   const ad = String(a.order_date || "").trim();
   const bd = String(b.order_date || "").trim();
   if (ad !== bd) {
