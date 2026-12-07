@@ -46,6 +46,10 @@
     --order-item-hover: #f7f4f0;
     --order-item-drawn: #fdf2f2;
     --order-code-bg: #f0ece7;
+
+    /* inside-app topography (kept very quiet in light mode) */
+    --topo-line: rgba(180, 133, 71, 0.1);
+    --topo-glow: rgba(184, 129, 58, 0.08);
 }
 
 /* ─── Design Tokens — Dark Mode ──────────────────────────────────────────── */
@@ -89,6 +93,10 @@
     --order-item-hover: #252220;
     --order-item-drawn: #2a1e1e;
     --order-code-bg: #2e2a26;
+
+    /* inside-app topography (kept very quiet in dark mode) */
+    --topo-line: rgba(201, 146, 63, 0.09);
+    --topo-glow: rgba(201, 146, 63, 0.07);
 }
 
 /* ─── Reset ──────────────────────────────────────────────────────────────── */
@@ -482,6 +490,7 @@ input[type="number"] {
     flex-direction: column;
     overflow: hidden;
     direction: rtl;
+    position: relative; /* anchors the inside-app topo background */
 }
 
 /* ─── Toolbar ────────────────────────────────────────────────────────────── */
@@ -494,6 +503,8 @@ input[type="number"] {
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
     direction: rtl;
+    position: relative; /* above the topo background */
+    z-index: 1;
 }
 
 .search-input {
@@ -561,11 +572,83 @@ input[type="number"] {
     padding: 1rem;
     scrollbar-width: thin;
     scrollbar-color: #d9d2c9 transparent;
+    position: relative; /* above the topo background */
+    z-index: 1;
 }
 .cards-scroll::-webkit-scrollbar { width: 6px; }
 .cards-scroll::-webkit-scrollbar-thumb {
     background: #d9d2c9;
     border-radius: 3px;
+}
+
+/* ─── Inside-app topography — the login background's quiet sibling ──────────
+   Same family as .login-topo but tuned down for working hours: fainter
+   lines (theme-aware), ~2× slower drift, no scaling/rotation, and it
+   fades in gently on mount. Pure texture — never in front, never loud. */
+.app-topo {
+    position: absolute;
+    inset: -7%;
+    z-index: 0;
+    pointer-events: none;
+    animation: appTopoFadeIn 1.4s ease-out both;
+}
+.app-topo svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+.app-topo path {
+    fill: none;
+    stroke: var(--topo-line);
+    stroke-width: 1;
+}
+.app-topo-hill { will-change: transform; }
+.app-topo-hill-1 { animation: appTopoDrift1 130s ease-in-out infinite alternate; }
+.app-topo-hill-2 { animation: appTopoDrift2 165s ease-in-out infinite alternate; }
+.app-topo-hill-3 { animation: appTopoDrift3 145s ease-in-out infinite alternate; opacity: 0.8; }
+
+@keyframes appTopoDrift1 {
+    from { transform: translate(0, 0); }
+    to   { transform: translate(14px, -10px); }
+}
+@keyframes appTopoDrift2 {
+    from { transform: translate(0, 0); }
+    to   { transform: translate(-12px, 9px); }
+}
+@keyframes appTopoDrift3 {
+    from { transform: translate(0, 0); }
+    to   { transform: translate(9px, 11px); }
+}
+@keyframes appTopoFadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+/* one barely-there golden breath in the corner */
+.app-topo-glow {
+    position: absolute;
+    top: -240px;
+    right: -200px;
+    width: 620px;
+    height: 620px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, var(--topo-glow), transparent 72%);
+}
+
+/* calmer still on small screens */
+@media (max-width: 768px) {
+    .app-topo { opacity: 0.75; }
+}
+
+/* respect users who turned animations off (login page too) */
+@media (prefers-reduced-motion: reduce) {
+    .app-topo,
+    .app-topo-hill-1,
+    .app-topo-hill-2,
+    .app-topo-hill-3 { animation: none; }
+    .topo-group-a,
+    .topo-group-b,
+    .topo-group-c { animation: none; }
 }
 
 /* 4 flex columns */
@@ -999,6 +1082,9 @@ body.cards-dragging * {
 
 .order-name {
     flex: 1;
+    /* keep at least a sliver of the design name visible in crammed rows —
+       the chips shrink instead (see .archive-hit-chip / .creator-chip) */
+    min-width: 26px;
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -1027,7 +1113,10 @@ body.cards-dragging * {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    flex-shrink: 0;
+    /* shrinks gracefully (file number ellipsizes) instead of pushing the
+       creator chip / design name out of the card in tight rows */
+    flex-shrink: 1;
+    min-width: 0;
     background: var(--gold-dim);
     color: var(--gold);
     border: 1px solid rgba(184, 129, 58, 0.4);
@@ -1053,7 +1142,7 @@ body.cards-dragging * {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.archive-hit-chip .ahc-file { font-family: "JetBrains Mono", "Courier New", monospace; }
+.archive-hit-chip .ahc-file { font-family: "JetBrains Mono", "Courier New", monospace; max-width: 72px; min-width: 0; }
 .archive-hit-chip .ahc-copy { font-size: 0.58rem; opacity: 0.85; }
 .archive-hit-chip .ahc-mult {
     font-size: 0.56rem;
@@ -2381,11 +2470,16 @@ body.cards-dragging * {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    flex-shrink: 0;
+    /* shrinks instead of spilling past the card edge — the name
+       ellipsizes, the avatar never does */
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
     margin-inline-start: 2px;
     direction: rtl;
 }
 .creator-avatar {
+    flex-shrink: 0;
     width: 16px;
     height: 16px;
     display: flex;

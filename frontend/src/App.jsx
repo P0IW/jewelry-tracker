@@ -259,6 +259,34 @@ function LoginPage({ onLogin }) {
   );
 }
 
+// ─── Inside-app background — the same topography, whisper-quiet ──────────────
+// Same contour generator as the login page, tuned for working hours:
+// fainter lines, ~2× slower drift, and no scaling/rotation — a calm texture
+// behind the orders that you only notice when you look for it.
+// Computed once at module level (static seeds → static paths).
+const APP_TOPO_HILLS = [
+  { cls: "app-topo-hill app-topo-hill-1", paths: topoContours(320, 800, 440, 3.4, 8) },
+  { cls: "app-topo-hill app-topo-hill-2", paths: topoContours(1180, 170, 390, 6.2, 7) },
+  { cls: "app-topo-hill app-topo-hill-3", paths: topoContours(740, 470, 250, 4.8, 6) },
+];
+
+function AppTopo() {
+  return (
+    <div className="app-topo" aria-hidden="true">
+      <div className="app-topo-glow" />
+      <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        {APP_TOPO_HILLS.map((h) => (
+          <g key={h.cls} className={h.cls}>
+            {h.paths.map((d, i) => (
+              <path key={i} d={d} />
+            ))}
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 /** Archive search key of an order = design + code (concatenated, trimmed). */
 const orderKeyOf = (o) =>
@@ -2632,6 +2660,7 @@ export default function App() {
           onClose={() => setSidebarOpen(false)}
         />
         <div className="main-content">
+          <AppTopo />
           <div className="toolbar">
             <input
               className="search-input"
