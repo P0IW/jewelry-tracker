@@ -344,7 +344,10 @@ function isoToDDMMYYYY(iso) {
 }
 
 function todayISO() {
-  return new Date().toLocaleDateString("sv-SE");
+  // The whole site runs on Greenwich Mean Time: "today", session numbering
+  // and day boundaries all follow GMT/UTC, independent of the server's own
+  // timezone. sv-SE formats as YYYY-MM-DD.
+  return new Date().toLocaleDateString("sv-SE", { timeZone: "Etc/GMT" });
 }
 
 async function getOrCreateSession(isoDate) {
@@ -405,9 +408,10 @@ async function upsertArchive(design, code, sessionCode, orderDate) {
 }
 
 async function pruneOldData() {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - 30);
-  const cutoffStr = cutoff.toISOString().split("T")[0];
+  // 30 days back, measured in GMT (toISOString is always UTC)
+  const cutoffStr = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .split("T")[0];
 
   const { data: oldSessions, error: selErr } = await supabase
     .from("sessions")

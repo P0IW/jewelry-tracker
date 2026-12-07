@@ -17,6 +17,14 @@ const CAPITAL_CLIENTS = [
 const isCapitalClient = (name) =>
   CAPITAL_CLIENTS.some((c) => name?.trim() === c);
 
+// ─── GMT date helpers — the whole site runs on Greenwich Mean Time ───────────
+// Day boundaries, today's file, the header date and exports all follow
+// GMT/UTC — NOT the device's timezone — so every user, on any device in
+// any country, sees the exact same "today". Day changes at 00:00 GMT.
+const GMT_TIMEZONE = "Etc/GMT"; // UTC / Greenwich Mean Time
+const gmtDateISO = (date = new Date()) =>
+  date.toLocaleDateString("sv-SE", { timeZone: GMT_TIMEZONE }); // → YYYY-MM-DD
+
 // ─── Date helper (ISO → DD/MM/YYYY) ───────────────────────────────────────────
 function fmtArchiveDate(iso) {
   if (!iso) return "—";
@@ -667,7 +675,7 @@ function exportArchiveToExcel(rows) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `الأرشيف_الكامل_${new Date().toLocaleDateString("sv-SE")}.csv`;
+  a.download = `الأرشيف_الكامل_${gmtDateISO()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -1861,7 +1869,9 @@ function UsersModal({ onClose, addToast }) {
                 {u.is_admin && <span className="users-badge">👑 مدير</span>}
                 <span className="users-date">
                   {u.created_at
-                    ? new Date(u.created_at).toLocaleDateString("ar-DZ")
+                    ? new Date(u.created_at).toLocaleDateString("ar-DZ", {
+                        timeZone: GMT_TIMEZONE,
+                      })
                     : ""}
                 </span>
 
@@ -2027,7 +2037,8 @@ function Sidebar({
   isOpen,
   onClose,
 }) {
-  const today = new Date().toLocaleDateString("sv-SE");
+  // "today" in GMT — same day the backend numbers files by
+  const today = gmtDateISO();
 
   return (
     <>
@@ -2195,7 +2206,10 @@ export default function App() {
   const [quickForm, setQuickForm] = useState({});
 
   const toastId = useRef(0);
-  const today = new Date().toLocaleDateString("sv-SE");
+  // "today" in GMT — matches the backend's day numbering, so past-day
+  // read-only mode and the layout keys agree with the server on every
+  // device, whatever its local clock says
+  const today = gmtDateISO();
   const isReadOnly = viewingDate !== null && viewingDate !== today;
 
   const addToast = useCallback((msg, type = "success") => {
@@ -2835,6 +2849,7 @@ export default function App() {
                 year: "numeric",
                 month: "long",
                 day: "numeric",
+                timeZone: GMT_TIMEZONE,
               })}
             </span>
           </div>
