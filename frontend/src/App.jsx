@@ -261,29 +261,340 @@ function LoginPage({ onLogin }) {
 
 // ─── Inside-app background — the same topography, whisper-quiet ──────────────
 // Same contour generator as the login page, tuned for working hours:
-// fainter lines, ~2× slower drift, and no scaling/rotation — a calm texture
+// fainter lines, ~2× slower drift, no scaling/rotation — a calm texture
 // behind the orders that you only notice when you look for it.
+// Glossy version: each hill is its own layer whose blur filter is rasterized
+// once; only the layer's transform animates afterwards (GPU-cheap), plus a
+// very slow light sheen sweeping across for a soft "polished surface" feel.
 // Computed once at module level (static seeds → static paths).
 const APP_TOPO_HILLS = [
-  { cls: "app-topo-hill app-topo-hill-1", paths: topoContours(320, 800, 440, 3.4, 8) },
-  { cls: "app-topo-hill app-topo-hill-2", paths: topoContours(1180, 170, 390, 6.2, 7) },
-  { cls: "app-topo-hill app-topo-hill-3", paths: topoContours(740, 470, 250, 4.8, 6) },
+  { cls: "app-topo-layer app-topo-layer-1", paths: topoContours(320, 800, 440, 3.4, 8) },
+  { cls: "app-topo-layer app-topo-layer-2", paths: topoContours(1180, 170, 390, 6.2, 7) },
+  { cls: "app-topo-layer app-topo-layer-3", paths: topoContours(740, 470, 250, 4.8, 6) },
 ];
 
 function AppTopo() {
   return (
     <div className="app-topo" aria-hidden="true">
       <div className="app-topo-glow" />
-      <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
-        {APP_TOPO_HILLS.map((h) => (
-          <g key={h.cls} className={h.cls}>
+      <div className="app-topo-sheen" />
+      {APP_TOPO_HILLS.map((h) => (
+        <div key={h.cls} className={h.cls}>
+          <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
             {h.paths.map((d, i) => (
               <path key={i} d={d} />
             ))}
-          </g>
-        ))}
-      </svg>
+          </svg>
+        </div>
+      ))}
     </div>
+  );
+}
+
+// ─── Guided tour — first-time explanation of everything in the website ──────
+// Opens automatically on the first login of every account (including the
+// admin, once, after this update). Re-openable anytime via the "؟" button.
+const TOUR_DONE_KEY = (username) =>
+  `jt_tour_done_v1_${String(username || "").trim()}`;
+
+const TOUR_STEPS = [
+  {
+    icon: "👋",
+    title: "أهلاً بك في تتبع الطلبيات",
+    body: "جولة سريعة تشرح كل شيء في الموقع: إضافة الطلبات، سطيف والعاصمة، الرسم والقص، الأرشيف، وكل الأدوات.\nأقل من دقيقة وتنتهي.",
+    cta: "لنبدأ",
+  },
+  {
+    target: ".main-form-wrap",
+    title: "إضافة طلب جديد",
+    body: "اكتب اسم العميل، ثم التصميم والكود والوزن، واضغط Enter أو زر ✚.\nعميل جديد ← تنشأ له بطاقة. عميل موجود ← يُضاف الطلب إلى بطاقته مباشرة.\nبعد الاسم وEnter ينتقل المؤشر تلقائياً إلى خانة التصميم.",
+  },
+  {
+    target: ".client-card",
+    fallback: ".cards-scroll",
+    title: "بطاقات العملاء",
+    body: "كل عميل له بطاقة تجمع طلباته ووزنه الإجمالي.\nاسحب البطاقة من المقبض ⠿ لإعادة ترتيبها، أو اضغط بالزر الأيمن على عنوانها: تعديل الاسم، حذف البطاقة، أو نقل كل طلباتها إلى اليوم.",
+  },
+  {
+    target: ".quick-add-form",
+    fallback: ".client-card",
+    title: "الإضافة السريعة",
+    body: "لإضافة طلب لعميل موجود دون كتابة اسمه كل مرة:\nاكتب التصميم والكود والوزن داخل بطاقته واضغط Enter — أسرع طريقة لإضافة طلبات متتابعة.",
+  },
+  {
+    target: ".order-item",
+    fallback: ".client-card",
+    title: "سطر الطلب",
+    body: "يعرض الكود #، التصميم، رقم الملف من الأرشيف إن وُجد، ثم الوزن.\nالزر الأيمن على الطلب: تعديله أو حذفه أو «نقلها الى اليوم» — يبقى في يومه الأصلي مع علامة ⏩ أنه نُقل.",
+  },
+  {
+    target: ".status-btns",
+    fallback: ".client-card",
+    title: "حالات الطلب",
+    body: "● رسم — تم رسم التصميم\n⚖ وزن — تم حساب الوزن\n✂ قص — أُرسل للقطع\n🗄 أرشيف — محفوظ في الأرشيف\nاضغط أي زر لتنشيط حالته، واضغطه مرة أخرى للتراجع.",
+  },
+  {
+    target: ".filter-btns",
+    title: "سطيف والعاصمة",
+    body: "«الكل» تعرض كل الطلبات، «سطيف» طلبات سطيف فقط، و«العاصمة» طلبات العاصمة فقط.\nبطاقات العاصمة مميزة بلون أخضر حتى تعرفها بلمحة.",
+  },
+  {
+    target: ".search-input",
+    title: "البحث الفوري",
+    body: "ابحث بالاسم أو التصميم أو الكود — النتائج تظهر فوراً أثناء الكتابة.",
+  },
+  {
+    target: ".archive-search-wrap",
+    title: "البحث في الأرشيف",
+    body: "اكتب اسم التصميم + الكود (مثلاً: خاتم12) ليظهر بجانب الطلب آخر رقم ملف من الأرشيف.\nنقرة على الرقم = نسخه.\nالزر الأيمن عليه = كل أرقام الملفات القديمة، جاهزة للنسخ.",
+  },
+  {
+    target: ".archive-open-btn",
+    title: "الأرشيف الكامل",
+    body: "نافذة كاملة بكل ملفات الأرشيف مع البحث فيها — مرجعك الكامل لكل التصاميم السابقة.",
+  },
+  {
+    target: ".sidebar-today",
+    fallback: ".sidebar",
+    title: "ملف اليوم",
+    body: "لكل يوم ملف برقمه الخاص (مثل 20261207.3200).\nزر «تصدير Excel» يحفظ طلبات اليوم في ملف جاهز بضغطة واحدة.",
+  },
+  {
+    target: ".sidebar-list",
+    fallback: ".sidebar",
+    title: "سجل 30 يوماً",
+    body: "اضغط أي يوم سابق لعرض طلباته — للقراءة فقط حفاظاً على السجل.\nالزر الأيمن على اليوم: تصديره أو حذفه.",
+  },
+  {
+    target: ".theme-toggle-btn",
+    title: "الوضع الليلي والنهاري",
+    body: "بدّل بين الوضعين كما تريح عينك — اختيارك يُحفظ تلقائياً.",
+  },
+  {
+    target: ".user-chip",
+    title: "حسابك",
+    body: "اضغط على اسمك لفتح القائمة:\n👥 المستخدمون (للمدير فقط): إنشاء حسابات للفريق، كلمات المرور، والصلاحيات.\n🔑 تغيير كلمة المرور.\n🚪 تسجيل الخروج.",
+  },
+  {
+    target: ".creator-chip",
+    title: "من كتب كل طلب",
+    body: "بجانب كل طلب علامة صغيرة بكاتبه — لتعرف دائماً من أضاف الطلب.\nمرّر الفأرة عليها لرؤية الاسم كاملاً.",
+  },
+  {
+    icon: "✨",
+    title: "جاهز!",
+    body: "هذا كل شيء!\nوفي صفحة الدخول: خيار «ابقني متصلاً» يبقيك داخلاً دون تسجيل كل مرة.\nإن احتجت هذا الشرح مرة أخرى في أي وقت — اضغط زر ؟ في شريط الأعلى.",
+    cta: "ابدأ العمل",
+  },
+];
+
+/** An element is usable as a tour target only if it is rendered and visible. */
+function findVisibleTourTarget(sel) {
+  if (!sel) return null;
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const visible =
+    r.width >= 10 &&
+    r.height >= 10 &&
+    r.right > 0 &&
+    r.bottom > 0 &&
+    r.left < vw &&
+    r.top < vh;
+  return visible ? el : null;
+}
+
+function GuidedTour({ onClose }) {
+  const [stepIndex, setStepIndex] = useState(0);
+  const [closing, setClosing] = useState(false);
+  const rootRef = useRef(null);
+  const backdropRef = useRef(null);
+  const spotRef = useRef(null);
+  const cardRef = useRef(null);
+  const idxRef = useRef(0);
+  idxRef.current = stepIndex;
+
+  const step = TOUR_STEPS[stepIndex];
+  const isLast = stepIndex === TOUR_STEPS.length - 1;
+
+  // Position the spotlight + card for the current step. Runs on mount, on
+  // every step change, and (throttled through rAF) on resize/scroll so the
+  // highlight keeps tracking its target.
+  const place = useCallback(() => {
+    const backdrop = backdropRef.current;
+    const spot = spotRef.current;
+    const card = cardRef.current;
+    if (!backdrop || !spot || !card) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    const s = TOUR_STEPS[idxRef.current];
+    let el = s.target ? findVisibleTourTarget(s.target) : null;
+    if (!el && s.fallback) el = findVisibleTourTarget(s.fallback);
+
+    if (el) {
+      // bring targets that sit deep in the cards area into view first
+      const pre = el.getBoundingClientRect();
+      if (pre.top < 8 || pre.bottom > vh - 8) {
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+      const r = el.getBoundingClientRect();
+      const pad = 7;
+      spot.style.opacity = "1";
+      spot.style.top = `${r.top - pad}px`;
+      spot.style.left = `${r.left - pad}px`;
+      spot.style.width = `${r.width + pad * 2}px`;
+      spot.style.height = `${r.height + pad * 2}px`;
+      backdrop.style.opacity = "0";
+    } else {
+      spot.style.opacity = "0";
+      backdrop.style.opacity = "1";
+    }
+
+    // ── card placement ──
+    const cw = card.offsetWidth || 340;
+    const ch = card.offsetHeight || 200;
+    const M = 14; // viewport margin
+    const G = 18; // gap from the spotlight
+
+    if (!el) {
+      // centered card (intro / finish steps)
+      card.style.left = `${Math.round((vw - cw) / 2)}px`;
+      card.style.top = `${Math.round((vh - ch) / 2)}px`;
+      return;
+    }
+    if (vw < 640) {
+      // small screens: bottom sheet
+      card.style.bottom = "12px";
+      card.style.top = "auto";
+      card.style.left = `${Math.max(12, Math.round((vw - cw) / 2))}px`;
+      return;
+    }
+    card.style.bottom = "auto";
+
+    const r = el.getBoundingClientRect();
+    let top = null;
+    if (r.bottom + G + ch < vh - M) {
+      top = r.bottom + G; // below
+    } else if (r.top - G - ch > M) {
+      top = r.top - G - ch; // above
+    }
+    if (top !== null) {
+      card.style.top = `${Math.round(top)}px`;
+      card.style.left = `${Math.round(
+        Math.min(Math.max(M, r.left + r.width / 2 - cw / 2), vw - cw - M)
+      )}px`;
+      return;
+    }
+    // sides (RTL first-reading side: right of the target)
+    if (r.right + G + cw < vw - M) {
+      card.style.left = `${Math.round(r.right + G)}px`;
+    } else {
+      card.style.left = `${Math.max(M, Math.round(r.left - G - cw))}px`;
+    }
+    card.style.top = `${Math.round(
+      Math.min(Math.max(M, r.top + r.height / 2 - ch / 2), vh - ch - M)
+    )}px`;
+  }, []);
+
+  // First placement without transitions (avoid flying in from 0,0 on mount).
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    root.classList.add("tour-noanim");
+    place();
+    const raf = requestAnimationFrame(() =>
+      requestAnimationFrame(() => root.classList.remove("tour-noanim"))
+    );
+    return () => cancelAnimationFrame(raf);
+  }, [place]);
+
+  // Re-place on every step change.
+  useLayoutEffect(() => {
+    place();
+  }, [stepIndex, place]);
+
+  // Keep tracking on resize / any scroll (capture → also the cards area).
+  useEffect(() => {
+    let raf = 0;
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(place);
+    };
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
+    return () => {
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      cancelAnimationFrame(raf);
+    };
+  }, [place]);
+
+  const finish = useCallback(() => {
+    setClosing(true);
+    setTimeout(onClose, 280);
+  }, [onClose]);
+
+  const next = () => (isLast ? finish() : setStepIndex((i) => i + 1));
+  const prev = () => setStepIndex((i) => Math.max(0, i - 1));
+
+  // Keyboard: Esc = close, arrows follow RTL reading (left = next).
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") finish();
+      else if (e.key === "ArrowLeft" && !isLast)
+        setStepIndex((i) => Math.min(i + 1, TOUR_STEPS.length - 1));
+      else if (e.key === "ArrowRight" && stepIndex > 0) setStepIndex((i) => i - 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [finish, isLast, stepIndex]);
+
+  return ReactDOM.createPortal(
+    <div className={`tour-root${closing ? " tour-closing" : ""}`} dir="rtl" ref={rootRef}>
+      {/* backdrop blocks clicks (no accidental tour exit — use the buttons
+          or Esc) and dims the page on centered steps */}
+      <div className="tour-backdrop" ref={backdropRef} />
+      <div className="tour-spot" ref={spotRef} />
+      <div className="tour-card" ref={cardRef}>
+        <div className="tour-bar">
+          <div
+            className="tour-bar-fill"
+            style={{ width: `${((stepIndex + 1) / TOUR_STEPS.length) * 100}%` }}
+          />
+        </div>
+        <div className="tour-card-inner" key={stepIndex}>
+          <div className="tour-head">
+            <span className="tour-icon">{step.icon}</span>
+            <div className="tour-title-wrap">
+              <h3 className="tour-title">{step.title}</h3>
+              <span className="tour-count">
+                الخطوة {stepIndex + 1} من {TOUR_STEPS.length}
+              </span>
+            </div>
+          </div>
+          <p className="tour-body">{step.body}</p>
+        </div>
+        <div className="tour-actions">
+          <button type="button" className="tour-skip" onClick={finish}>
+            تخطي الجولة
+          </button>
+          <div className="tour-nav">
+            {stepIndex > 0 && (
+              <button type="button" className="tour-prev" onClick={prev}>
+                السابق
+              </button>
+            )}
+            <button type="button" className="tour-next" onClick={next} autoFocus>
+              {step.cta || (isLast ? "إنهاء" : "التالي")}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 }
 
@@ -1807,6 +2118,9 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
 
+  // ─── Guided tour (first-time explanation) ───
+  const [tourOpen, setTourOpen] = useState(false);
+
   // ─── Theme (light / dark) ───
   const [theme, setTheme] = useState(() => {
     try {
@@ -1824,6 +2138,30 @@ export default function App() {
       /* ignore */
     }
   }, [theme]);
+
+  // Auto-open the guided tour on each account's FIRST login after this
+  // update (admin included). Re-openable anytime via the "؟" button.
+  useEffect(() => {
+    if (!user || loading) return;
+    let seen = true;
+    try {
+      seen = !!localStorage.getItem(TOUR_DONE_KEY(user.username));
+    } catch {
+      /* ignore */
+    }
+    if (seen) return;
+    const t = setTimeout(() => setTourOpen(true), 700);
+    return () => clearTimeout(t);
+  }, [user, loading]);
+
+  const closeTour = useCallback(() => {
+    setTourOpen(false);
+    try {
+      localStorage.setItem(TOUR_DONE_KEY(user?.username), "1");
+    } catch {
+      /* ignore */
+    }
+  }, [user]);
 
   const toggleTheme = () =>
     setTheme((t) => (t === "light" ? "dark" : "light"));
@@ -2477,6 +2815,7 @@ export default function App() {
           addToast={addToast}
         />
       )}
+      {tourOpen && user && <GuidedTour onClose={closeTour} />}
 
       {/* ── HEADER ── */}
       <header className="app-header">
@@ -2493,6 +2832,13 @@ export default function App() {
           title={theme === "light" ? "الوضع الليلي" : "الوضع النهاري"}
         >
           {theme === "light" ? "🌙" : "☀️"}
+        </button>
+        <button
+          className="theme-toggle-btn tour-help-btn"
+          onClick={() => setTourOpen(true)}
+          title="شرح استخدام الموقع"
+        >
+          ؟
         </button>
         <div className="header-brand">
           <span className="brand-icon">💎</span>

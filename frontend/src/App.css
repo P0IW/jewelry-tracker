@@ -48,8 +48,11 @@
     --order-code-bg: #f0ece7;
 
     /* inside-app topography (kept very quiet in light mode) */
-    --topo-line: rgba(180, 133, 71, 0.1);
+    --topo-line: rgba(180, 133, 71, 0.13);
     --topo-glow: rgba(184, 129, 58, 0.08);
+    /* glossy sheen band (blur softens, so slightly stronger alpha) */
+    --sheen-line: rgba(255, 255, 255, 0);
+    --sheen-peak: rgba(255, 255, 255, 0.6);
 }
 
 /* ─── Design Tokens — Dark Mode ──────────────────────────────────────────── */
@@ -95,8 +98,11 @@
     --order-code-bg: #2e2a26;
 
     /* inside-app topography (kept very quiet in dark mode) */
-    --topo-line: rgba(201, 146, 63, 0.09);
+    --topo-line: rgba(201, 146, 63, 0.12);
     --topo-glow: rgba(201, 146, 63, 0.07);
+    /* glossy sheen band — warm candlelight in dark mode */
+    --sheen-line: rgba(232, 179, 96, 0);
+    --sheen-peak: rgba(232, 179, 96, 0.42);
 }
 
 /* ─── Reset ──────────────────────────────────────────────────────────────── */
@@ -583,29 +589,39 @@ input[type="number"] {
 
 /* ─── Inside-app topography — the login background's quiet sibling ──────────
    Same family as .login-topo but tuned down for working hours: fainter
-   lines (theme-aware), ~2× slower drift, no scaling/rotation, and it
-   fades in gently on mount. Pure texture — never in front, never loud. */
+   lines (theme-aware), ~2× slower drift, no scaling/rotation, fades in
+   gently on mount, and now with a soft glossy finish — the contours are
+   gently blurred (soft-focus, never sharp) and a very slow light sheen
+   sweeps across like a polished surface. Pure texture, never in front,
+   never loud. */
 .app-topo {
     position: absolute;
-    inset: -7%;
+    inset: -8%;
     z-index: 0;
     pointer-events: none;
     animation: appTopoFadeIn 1.4s ease-out both;
 }
-.app-topo svg {
+.app-topo-layer {
+    position: absolute;
+    inset: -6%;
+    will-change: transform;
+}
+.app-topo-layer svg {
     width: 100%;
     height: 100%;
     display: block;
+    /* the glossy blur — soft focus; the filter rasterizes once per layer
+       and only the parent layer's transform animates (GPU friendly) */
+    filter: blur(1.7px);
 }
 .app-topo path {
     fill: none;
     stroke: var(--topo-line);
-    stroke-width: 1;
+    stroke-width: 1.1;
 }
-.app-topo-hill { will-change: transform; }
-.app-topo-hill-1 { animation: appTopoDrift1 130s ease-in-out infinite alternate; }
-.app-topo-hill-2 { animation: appTopoDrift2 165s ease-in-out infinite alternate; }
-.app-topo-hill-3 { animation: appTopoDrift3 145s ease-in-out infinite alternate; opacity: 0.8; }
+.app-topo-layer-1 { animation: appTopoDrift1 130s ease-in-out infinite alternate; }
+.app-topo-layer-2 { animation: appTopoDrift2 165s ease-in-out infinite alternate; }
+.app-topo-layer-3 { animation: appTopoDrift3 145s ease-in-out infinite alternate; opacity: 0.8; }
 
 @keyframes appTopoDrift1 {
     from { transform: translate(0, 0); }
@@ -635,17 +651,50 @@ input[type="number"] {
     background: radial-gradient(closest-side, var(--topo-glow), transparent 72%);
 }
 
+/* glossy sheen — a wide, soft band of light drifting across very slowly */
+.app-topo-sheen {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    opacity: 0.8;
+}
+.app-topo-sheen::before {
+    content: "";
+    position: absolute;
+    top: -40%;
+    left: -60%;
+    width: 55%;
+    height: 180%;
+    background: linear-gradient(
+        100deg,
+        transparent 0%,
+        var(--sheen-line) 46%,
+        var(--sheen-peak) 50%,
+        var(--sheen-line) 54%,
+        transparent 100%
+    );
+    transform: rotate(14deg);
+    animation: appTopoSheen 52s ease-in-out infinite;
+}
+@keyframes appTopoSheen {
+    0%   { transform: rotate(14deg) translateX(-10%); }
+    85%  { transform: rotate(14deg) translateX(320%); }
+    100% { transform: rotate(14deg) translateX(320%); }
+}
+
 /* calmer still on small screens */
 @media (max-width: 768px) {
     .app-topo { opacity: 0.75; }
+    .app-topo-sheen { display: none; }
 }
 
 /* respect users who turned animations off (login page too) */
 @media (prefers-reduced-motion: reduce) {
     .app-topo,
-    .app-topo-hill-1,
-    .app-topo-hill-2,
-    .app-topo-hill-3 { animation: none; }
+    .app-topo-layer-1,
+    .app-topo-layer-2,
+    .app-topo-layer-3,
+    .app-topo-sheen::before { animation: none; }
     .topo-group-a,
     .topo-group-b,
     .topo-group-c { animation: none; }
@@ -1843,6 +1892,10 @@ body.cards-dragging * {
     .main-form { display: none; }
     .mobile-add-bar { display: block; }
 
+    /* the header is tight on phones: drop the stats pills so the account
+       chip (and the ؟ help button) always stay fully visible */
+    .header-end .stats-row { display: none; }
+
     .app-header {
         padding: 0.5rem 0.75rem;
         gap: 0.6rem;
@@ -2503,4 +2556,261 @@ body.cards-dragging * {
 }
 @media (max-width: 780px) {
     .creator-name { display: none; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   GUIDED TOUR — first-time explanation of every feature
+   Spotlight dims the page around the target; a glassy card glides beside
+   it with the step text. Smooth cubic-bezier transitions everywhere.
+   ═══════════════════════════════════════════════════════════════════════════ */
+.tour-root {
+    position: fixed;
+    inset: 0;
+    z-index: 9700;
+    pointer-events: none;
+    font-family: "Tajawal", sans-serif;
+}
+
+/* dim layer — used for centered (no-spotlight) steps; on spotlight steps
+   the spotlight's own giant shadow does the dimming instead */
+.tour-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(13, 11, 8, 0.62);
+    opacity: 0;
+    transition: opacity 0.5s ease;
+    pointer-events: auto;
+}
+
+/* the spotlight: transparent hole + huge shadow that dims everything else */
+.tour-spot {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    border-radius: 12px;
+    box-shadow:
+        0 0 0 9999px rgba(13, 11, 8, 0.62),
+        0 0 0 2px rgba(201, 146, 63, 0.55),
+        0 0 26px 3px rgba(201, 146, 63, 0.22);
+    opacity: 0;
+    transition:
+        top 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+        left 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+        width 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+        height 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 0.4s ease;
+    pointer-events: none;
+    z-index: 1;
+}
+
+/* glassy step card */
+.tour-card {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: min(360px, calc(100vw - 24px));
+    background: var(--bg-2);
+    background: color-mix(in srgb, var(--bg-2) 90%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border-bright);
+    border-radius: 14px;
+    box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.45);
+    padding: 18px 18px 14px;
+    z-index: 2;
+    pointer-events: auto;
+    animation: tourCardEnter 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+    transition:
+        top 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+        left 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+        bottom 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes tourCardEnter {
+    from {
+        opacity: 0;
+        transform: translateY(14px) scale(0.96);
+        filter: blur(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+        filter: blur(0);
+    }
+}
+
+/* per-step content re-entrance (inner re-mounts per step) */
+.tour-card-inner {
+    animation: tourStepIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes tourStepIn {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+        filter: blur(3px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+        filter: blur(0);
+    }
+}
+
+.tour-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.tour-icon {
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+    border-radius: 12px;
+    background: var(--gold-dim);
+    border: 1px solid rgba(184, 129, 58, 0.35);
+}
+.tour-title-wrap { min-width: 0; }
+.tour-title {
+    font-size: 1rem;
+    font-weight: 800;
+    color: var(--text);
+    letter-spacing: -0.01em;
+    animation: tourRise 0.5s 0.06s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.tour-count {
+    font-size: 0.68rem;
+    color: var(--text-3);
+    font-weight: 500;
+    animation: tourRise 0.5s 0.1s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes tourRise {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+.tour-body {
+    margin-top: 12px;
+    font-size: 0.85rem;
+    line-height: 1.9;
+    color: var(--text-2);
+    white-space: pre-line;
+    animation: tourRise 0.5s 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* slim progress bar along the card's top edge */
+.tour-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    border-radius: 14px 14px 0 0;
+    overflow: hidden;
+    background: var(--border-bright);
+}
+.tour-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--gold), var(--gold-light));
+    border-radius: 0 3px 3px 0;
+    transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* actions */
+.tour-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 14px;
+    gap: 8px;
+}
+.tour-skip {
+    background: transparent;
+    border: none;
+    color: var(--text-3);
+    font-size: 0.76rem;
+    font-weight: 500;
+    padding: 6px 4px;
+    transition: color 0.15s;
+}
+.tour-skip:hover { color: var(--text-2); text-decoration: underline; }
+.tour-nav {
+    display: flex;
+    gap: 8px;
+}
+.tour-prev {
+    background: transparent;
+    border: 1px solid var(--border-bright);
+    color: var(--text-2);
+    font-size: 0.8rem;
+    font-weight: 700;
+    padding: 7px 16px;
+    border-radius: 8px;
+    transition: background 0.15s, color 0.15s, transform 0.1s;
+}
+.tour-prev:hover {
+    background: var(--bg-3);
+    color: var(--text);
+}
+.tour-prev:active { transform: scale(0.95); }
+.tour-next {
+    background: linear-gradient(135deg, var(--gold-light), var(--gold));
+    border: none;
+    color: #fff;
+    font-size: 0.8rem;
+    font-weight: 800;
+    padding: 8px 22px;
+    border-radius: 8px;
+    box-shadow: 0 4px 14px -4px rgba(184, 129, 58, 0.55);
+    transition: filter 0.15s, transform 0.1s, box-shadow 0.15s;
+}
+.tour-next:hover {
+    filter: brightness(1.08);
+    box-shadow: 0 6px 18px -4px rgba(184, 129, 58, 0.7);
+}
+.tour-next:active { transform: scale(0.95); }
+
+/* closing / no-animation states */
+.tour-closing .tour-card { animation: tourCardOut 0.28s ease both; }
+.tour-closing .tour-spot { opacity: 0 !important; }
+.tour-closing .tour-backdrop { opacity: 0 !important; }
+@keyframes tourCardOut {
+    to { opacity: 0; transform: translateY(8px) scale(0.97); filter: blur(3px); }
+}
+.tour-noanim .tour-card,
+.tour-noanim .tour-spot,
+.tour-noanim .tour-backdrop {
+    transition: none !important;
+}
+
+/* small screens: card becomes a bottom sheet */
+@media (max-width: 640px) {
+    .tour-card {
+        width: calc(100vw - 24px);
+        padding: 16px 16px 12px;
+    }
+}
+
+/* help (؟) button next to the theme toggle */
+.tour-help-btn {
+    font-weight: 800;
+    font-size: 0.95rem;
+}
+
+/* respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+    .tour-card,
+    .tour-card-inner,
+    .tour-title,
+    .tour-count,
+    .tour-body,
+    .tour-bar-fill,
+    .tour-spot,
+    .tour-backdrop {
+        animation-duration: 0.01s !important;
+        transition-duration: 0.01s !important;
+    }
 }
