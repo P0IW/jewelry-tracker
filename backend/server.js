@@ -4,6 +4,8 @@ dns.setDefaultResultOrder("ipv4first"); // avoid slow/hanging IPv6 lookups
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
 import { createClient } from "@supabase/supabase-js";
 
 const app = express();
@@ -23,6 +25,316 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false },
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// AUTH — username + password login (users table in Supabase, bcrypt + JWT)
+// Only the admin can create accounts; there is no self-registration.
+// ═══════════════════════════════════════════════════════════════════════════
+const JWT_SECRET =
+  process.env.JWT_SECRET || "jewelry-tracker-jwt-secret-change-me";
+
+/** Routes that work WITHOUT a token. */
+const PUBLIC_API_PATHS = new Set(["/api/auth/login", "/api/health"]);
+
+/** Sign a JWT for a user row. remember=true → 30 days, else 1 day. */
+function signToken(user, remember) {
+  const payload = {
+    id: user.id,
+    username: user.username,
+    isAdmin: !!user.is_admin,
+  };
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: remember ? "30d" : "1d" });
+}
+
+/** Ensure the users table has the admin account (Maro). Runs on startup —
+ *  creates Maro / Maro123 if no admin exists yet. */
+async function ensureAdminUser() {
+  try {
+    const { data: existing, error: selErr } = await supabase
+      .from("users")
+      .select("id, username")
+      .eq("is_admin", true)
+      .limit(1)
+      .maybeSingle();
+    if (selErr) throw selErr;
+    if (existing) return; // an admin already exists — nothing to do
+
+    const hash = await bcrypt.hash("Maro123", 10);
+    const { error: insErr } = await supabase.from("users").insert({
+      username: "Maro",
+      password_hash: hash,
+      is_admin: true,
+    });
+    if (insErr) throw insErr;
+    console.log("👑 Admin account created — username: Maro / password: Maro123");
+  } catch (err) {
+    console.error(
+      "⚠️ Could not create the admin account. Make sure the `users` table " +
+        "exists (run backend/supabase-migration-login.sql in Supabase).",
+      err.message,
+    );
+  }
+}
+
+// ─── Auth middleware: every /api/* route (except public ones) needs a token ──
+app.use((req, res, next) => {
+  if (!req.path.startsWith("/api/")) return next();
+  if (PUBLIC_API_PATHS.has(req.path)) return next();
+
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+  if (!token) {
+    return res
+      .status(401)
+      .json({ success: false, message: "يجب تسجيل الدخول أولاً" });
+  }
+  try {
+    req.user = jwt.verify(token, JWT_SECRET); // { id, username, isAdmin }
+    next();
+  } catch {
+    return res
+      .status(401)
+      .json({ success: false, message: "انتهت الجلسة — سجّل الدخول من جديد" });
+  }
+});
+
+/** Admin-only guard (use inside admin routes). */
+function requireAdmin(req, res, next) {
+  if (!req.user?.isAdmin) {
+    return res
+      .status(403)
+      .json({ success: false, message: "هذه العملية للمدير فقط" });
+  }
+  next();
+}
+
+// ─── POST /api/auth/login — username + password → { token, user } ───────────
+app.post("/api/auth/login", async (req, res) => {
+  const { username, password, remember } = req.body || {};
+  if (!username || !password) {
+    return res
+      .status(400)
+      .json({ success: false, message: "أدخل اسم المستخدم وكلمة المرور" });
+  }
+  try {
+    const { data: user, error } = await supabase
+      .from("users")
+      .select("*")
+      .eq("username", String(username).trim())
+      .maybeSingle();
+    if (error) throw error;
+
+    // Same message for unknown user / wrong password (no account enumeration)
+    const ok =
+      user && (await bcrypt.compare(String(password), user.password_hash));
+    if (!ok) {
+      return res.status(401).json({
+        success: false,
+        message: "اسم المستخدم أو كلمة المرور غير صحيحة",
+      });
+    }
+
+    res.json({
+      success: true,
+      token: signToken(user, !!remember),
+      user: { id: user.id, username: user.username, isAdmin: !!user.is_admin },
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      success: false,
+      message: "تعذر تسجيل الدخول — تأكد من وجود جدول users في قاعدة البيانات",
+    });
+  }
+});
+
+// ─── GET /api/auth/me — validate the saved token (app start) ────────────────
+app.get("/api/auth/me", (req, res) => {
+  res.json({ success: true, user: req.user });
+});
+
+// ─── POST /api/auth/change-password — change OWN password ───────────────────
+app.post("/api/auth/change-password", async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (!newPassword || String(newPassword).length < 4) {
+    return res.status(400).json({
+      success: false,
+      message: "كلمة المرور الجديدة يجب أن تكون 4 أحرف على الأقل",
+    });
+  }
+  try {
+    const { data: user, error } = await supabase
+      .from("users")
+      .select("*")
+      .eq("id", req.user.id)
+      .maybeSingle();
+    if (error || !user)
+      return res
+        .status(404)
+        .json({ success: false, message: "المستخدم غير موجود" });
+
+    const ok = await bcrypt.compare(String(currentPassword || ""), user.password_hash);
+    if (!ok) {
+      return res
+        .status(401)
+        .json({ success: false, message: "كلمة المرور الحالية غير صحيحة" });
+    }
+
+    const hash = await bcrypt.hash(String(newPassword), 10);
+    const { error: updErr } = await supabase
+      .from("users")
+      .update({ password_hash: hash })
+      .eq("id", req.user.id);
+    if (updErr) throw updErr;
+
+    res.json({ success: true, message: "تم تغيير كلمة المرور ✅" });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: "خطأ في تغيير كلمة المرور" });
+  }
+});
+
+// ─── Admin: user management (list / create / update / delete) ───────────────
+app.get("/api/auth/users", requireAdmin, async (_req, res) => {
+  try {
+    const { data: users, error } = await supabase
+      .from("users")
+      .select("id, username, is_admin, created_at")
+      .order("id", { ascending: true });
+    if (error) throw error;
+    res.json({ success: true, data: users || [] });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: "خطأ في جلب المستخدمين" });
+  }
+});
+
+app.post("/api/auth/users", requireAdmin, async (req, res) => {
+  const { username, password, isAdmin } = req.body || {};
+  const uname = String(username || "").trim();
+  if (!uname || String(password || "").length < 4) {
+    return res.status(400).json({
+      success: false,
+      message: "اسم المستخدم وكلمة مرور (4 أحرف على الأقل) مطلوبان",
+    });
+  }
+  try {
+    const hash = await bcrypt.hash(String(password), 10);
+    const { data: created, error } = await supabase
+      .from("users")
+      .insert({ username: uname, password_hash: hash, is_admin: !!isAdmin })
+      .select("id, username, is_admin, created_at")
+      .single();
+    if (error) {
+      if (String(error.code) === "23505") {
+        return res
+          .status(409)
+          .json({ success: false, message: "اسم المستخدم مستخدم من قبل" });
+      }
+      throw error;
+    }
+    res.status(201).json({ success: true, data: created });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: "خطأ في إنشاء المستخدم" });
+  }
+});
+
+/** PATCH /api/auth/users/:id — reset password and/or toggle admin. */
+app.patch("/api/auth/users/:id", requireAdmin, async (req, res) => {
+  const { id } = req.params;
+  const { password, isAdmin } = req.body || {};
+  try {
+    const updates = {};
+    if (password !== undefined) {
+      if (String(password).length < 4) {
+        return res
+          .status(400)
+          .json({ success: false, message: "كلمة المرور قصيرة جداً" });
+      }
+      updates.password_hash = await bcrypt.hash(String(password), 10);
+    }
+    if (isAdmin !== undefined) updates.is_admin = !!isAdmin;
+
+    if (!Object.keys(updates).length) {
+      return res
+        .status(400)
+        .json({ success: false, message: "لا يوجد حقل للتحديث" });
+    }
+
+    // never let the last admin demote/delete themselves into a lockout
+    if (isAdmin === false) {
+      const { data: me } = await supabase
+        .from("users")
+        .select("id, is_admin")
+        .eq("id", Number(id))
+        .maybeSingle();
+      const admins = await supabase
+        .from("users")
+        .select("id")
+        .eq("is_admin", true);
+      if ((admins.data || []).length <= 1 && me?.is_admin) {
+        return res.status(400).json({
+          success: false,
+          message: "لا يمكن إزالة آخر مدير — يجب أن يبقى مدير واحد على الأقل",
+        });
+      }
+    }
+
+    const { data: updated, error } = await supabase
+      .from("users")
+      .update(updates)
+      .eq("id", Number(id))
+      .select("id, username, is_admin, created_at")
+      .single();
+    if (error) throw error;
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: "خطأ في التحديث" });
+  }
+});
+
+app.delete("/api/auth/users/:id", requireAdmin, async (req, res) => {
+  const { id } = req.params;
+  try {
+    if (Number(id) === req.user.id) {
+      return res
+        .status(400)
+        .json({ success: false, message: "لا يمكنك حذف حسابك الخاص" });
+    }
+
+    const { data: target } = await supabase
+      .from("users")
+      .select("id, is_admin")
+      .eq("id", Number(id))
+      .maybeSingle();
+    if (!target) {
+      return res
+        .status(404)
+        .json({ success: false, message: "المستخدم غير موجود" });
+    }
+    if (target.is_admin) {
+      const { data: admins } = await supabase
+        .from("users")
+        .select("id")
+        .eq("is_admin", true);
+      if ((admins || []).length <= 1) {
+        return res.status(400).json({
+          success: false,
+          message: "لا يمكن حذف آخر مدير",
+        });
+      }
+    }
+
+    const { error } = await supabase.from("users").delete().eq("id", Number(id));
+    if (error) throw error;
+    res.json({ success: true, message: "تم حذف المستخدم ✅" });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: "خطأ في الحذف" });
+  }
 });
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -259,7 +571,7 @@ app.delete("/api/sessions/:id", async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 app.post("/api/orders", async (req, res) => {
-  const { clientName, designName, code, weight, creator } = req.body;
+  const { clientName, designName, code, weight } = req.body;
   if (!clientName)
     return res
       .status(400)
@@ -275,7 +587,8 @@ app.post("/api/orders", async (req, res) => {
         design: (designName || "").trim(),
         code: (code || "").trim(),
         weight: weight ? parseFloat(weight) : 0,
-        creator: (creator || "مارو").trim(),
+        // who wrote the order = the logged-in user (from the token)
+        creator: (req.user?.username || "مارو").trim(),
         order_date: today,
       })
       .select()
@@ -786,6 +1099,7 @@ const PORT = process.env.PORT || 3001;
 
 (async () => {
   try {
+    await ensureAdminUser(); // creates Maro / Maro123 if no admin exists
     await pruneOldData();
     await syncOrderArchive();
   } catch (err) {
