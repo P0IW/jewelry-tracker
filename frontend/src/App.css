@@ -1055,6 +1055,33 @@ body.cards-dragging * {
 }
 .archive-hit-chip .ahc-file { font-family: "JetBrains Mono", "Courier New", monospace; }
 .archive-hit-chip .ahc-copy { font-size: 0.58rem; opacity: 0.85; }
+.archive-hit-chip .ahc-mult {
+    font-size: 0.56rem;
+    font-weight: 800;
+    opacity: 0.75;
+    flex-shrink: 0;
+    direction: ltr;
+}
+
+/* ─── "نُقل إلى اليوم" chip — shown on the order's ORIGINAL day ────────── */
+.moved-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    background: var(--blue-dim);
+    color: var(--blue);
+    border: 1px solid rgba(59, 111, 212, 0.35);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 0.58rem;
+    font-weight: 800;
+    direction: rtl;
+    white-space: nowrap;
+    position: relative;
+    z-index: 1;
+    cursor: context-menu;
+}
 
 /* ─── Archive hint bar (under the add forms) ──────────────────────────────── */
 .archive-hint {
@@ -1220,6 +1247,22 @@ body.cards-dragging * {
 .ctx-item.ctx-delete:hover {
     background: rgba(217, 79, 79, 0.08);
 }
+
+/* header inside a context menu (e.g. "ملفات هذا التصميم") */
+.ctx-header {
+    padding: 6px 10px 4px;
+    margin-bottom: 3px;
+    font-size: 0.68rem;
+    font-weight: 800;
+    color: var(--text-3);
+    border-bottom: 1px solid var(--border);
+    text-align: right;
+    direction: rtl;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ctx-header + .ctx-item { margin-top: 2px; }
 
 /* ─── Toast ──────────────────────────────────────────────────────────────── */
 .toast-stack {

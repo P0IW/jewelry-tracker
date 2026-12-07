@@ -13,16 +13,17 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 -- 2. Orders table
 CREATE TABLE IF NOT EXISTS orders (
-  id           SERIAL PRIMARY KEY,
-  client_name  TEXT    NOT NULL,
-  design       TEXT    NOT NULL DEFAULT '',
-  code         TEXT    NOT NULL DEFAULT '',
-  weight       REAL    NOT NULL DEFAULT 0,
-  creator      TEXT    NOT NULL DEFAULT 'مارو',
-  is_drawn     INTEGER DEFAULT 0,
-  is_laser     INTEGER DEFAULT 0,
-  order_date   TEXT    DEFAULT TO_CHAR(NOW() AT TIME ZONE 'Africa/Algiers', 'YYYY-MM-DD'),
-  created_at   TIMESTAMPTZ DEFAULT NOW()
+  id             SERIAL PRIMARY KEY,
+  client_name    TEXT    NOT NULL,
+  design         TEXT    NOT NULL DEFAULT '',
+  code           TEXT    NOT NULL DEFAULT '',
+  weight         REAL    NOT NULL DEFAULT 0,
+  creator        TEXT    NOT NULL DEFAULT 'مارو',
+  is_drawn       INTEGER DEFAULT 0,
+  is_laser       INTEGER DEFAULT 0,
+  order_date     TEXT    DEFAULT TO_CHAR(NOW() AT TIME ZONE 'Africa/Algiers', 'YYYY-MM-DD'),
+  moved_to_date  TEXT,             -- "نقلها الى اليوم": التاريخ الذي نُقل إليه الطلب (يظهر في ملفه الأصلي وفي الملف الجديد)
+  created_at     TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- 3. Users table (for app login — separate from Supabase Auth)
@@ -60,6 +61,10 @@ $$ LANGUAGE sql STABLE;
 ALTER TABLE sessions DISABLE ROW LEVEL SECURITY;
 ALTER TABLE orders   DISABLE ROW LEVEL SECURITY;
 ALTER TABLE users    DISABLE ROW LEVEL SECURITY;
+
+-- 6. "نقلها الى اليوم" — for databases created BEFORE this update,
+--    run this once in the Supabase SQL Editor to add the new column:
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS moved_to_date TEXT;
 
 -- ══════════════════════════════════════════════════════════════
 -- After running the SQL above, create your admin user:

@@ -183,11 +183,19 @@ app.get("/api/sessions", async (_req, res) => {
 
     const withTotals = await Promise.all(
       (sessions || []).map(async (s) => {
-        const { data: orders, error: ordErr } = await supabase
+        // count orders of this day's file (created on it OR moved into it)
+        let ordRes = await supabase
           .from("orders")
           .select("weight")
-          .eq("order_date", s.iso_date);
-        if (ordErr) throw ordErr;
+          .or(`order_date.eq.${s.iso_date},moved_to_date.eq.${s.iso_date}`);
+        if (ordRes.error) {
+          ordRes = await supabase
+            .from("orders")
+            .select("weight")
+            .eq("order_date", s.iso_date);
+        }
+        if (ordRes.error) throw ordRes.error;
+        const orders = ordRes.data || [];
         const order_count = orders.length;
         const total_weight = orders.reduce(
           (sum, o) => sum + (Number(o.weight) || 0),
@@ -288,16 +296,96 @@ app.post("/api/orders", async (req, res) => {
 app.get("/api/orders", async (req, res) => {
   try {
     const targetDate = req.query.date || todayISO();
-    const { data: orders, error } = await supabase
+    // Orders of this day's file = created on it (order_date) OR moved into it
+    // (moved_to_date — "نقلها الى اليوم"). Falls back to the old query if the
+    // moved_to_date column does not exist yet (DB not migrated).
+    let result = await supabase
       .from("orders")
       .select("*")
-      .eq("order_date", targetDate)
+      .or(`order_date.eq.${targetDate},moved_to_date.eq.${targetDate}`)
       .order("created_at", { ascending: true });
-    if (error) throw error;
+    if (result.error) {
+      result = await supabase
+        .from("orders")
+        .select("*")
+        .eq("order_date", targetDate)
+        .order("created_at", { ascending: true });
+    }
+    if (result.error) throw result.error;
+    const orders = result.data || [];
     res.json({ success: true, count: orders.length, data: orders });
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, message: "فشل جلب البيانات ❌" });
+  }
+});
+
+/** PATCH /api/orders/:id/move — "نقلها الى اليوم"
+ *  Body: { moveTo: "today" } → the order ALSO belongs to today's file
+ *        { moveTo: null }    → undo (back to its original day only)
+ *  The order is NEVER removed from its original day — it just gets marked. */
+app.patch("/api/orders/:id/move", async (req, res) => {
+  const { id } = req.params;
+  const moveTo = req.body?.moveTo;
+  try {
+    const { data: order, error: getErr } = await supabase
+      .from("orders")
+      .select("id")
+      .eq("id", id)
+      .maybeSingle();
+    if (getErr) throw getErr;
+    if (!order)
+      return res
+        .status(404)
+        .json({ success: false, message: "الطلب غير موجود" });
+
+    const { data: updated, error } = await supabase
+      .from("orders")
+      .update({ moved_to_date: moveTo ? todayISO() : null })
+      .eq("id", id)
+      .select()
+      .single();
+    if (error) throw error;
+
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: "خطأ في النقل ❌" });
+  }
+});
+
+/** POST /api/orders/move-client — move a WHOLE client card to today
+ *  Body: { clientName, fromDate, undo }
+ *  undo=false → all not-yet-moved orders of this client (from that day) are
+ *               marked as moved to today
+ *  undo=true  → all moved orders of this client (from that day) are returned
+ *               to their original day only */
+app.post("/api/orders/move-client", async (req, res) => {
+  const { clientName, fromDate, undo } = req.body || {};
+  if (!clientName || !fromDate)
+    return res
+      .status(400)
+      .json({ success: false, message: "بيانات ناقصة ❌" });
+  try {
+    const today = todayISO();
+    let query = supabase
+      .from("orders")
+      .update({ moved_to_date: undo ? null : today })
+      .eq("client_name", clientName)
+      .eq("order_date", fromDate);
+    if (undo) {
+      query = query.not("moved_to_date", "is", null);
+    } else {
+      // move everything not already sitting in today's file (nulls + stale moves)
+      query = query.or(`moved_to_date.is.null,moved_to_date.lt.${today}`);
+    }
+    const { data: updated, error } = await query.select("id");
+    if (error) throw error;
+
+    res.json({ success: true, count: (updated || []).length });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: "خطأ في نقل البطاقة ❌" });
   }
 });
 
@@ -527,8 +615,8 @@ app.get("/api/archive/search", async (req, res) => {
       .from("archive")
       .select("*")
       .eq("search_key", q)
-      .order("order_date", { ascending: false })
-      .order("updated_at", { ascending: false });
+      .order("order_date", { ascending: false, nullsFirst: false })
+      .order("updated_at", { ascending: false, nullsFirst: false });
     if (exErr) throw exErr;
 
     if (exactRows?.length) {
@@ -539,8 +627,8 @@ app.get("/api/archive/search", async (req, res) => {
       .from("archive")
       .select("*")
       .ilike("search_key", `${q}%`)
-      .order("order_date", { ascending: false })
-      .order("updated_at", { ascending: false })
+      .order("order_date", { ascending: false, nullsFirst: false })
+      .order("updated_at", { ascending: false, nullsFirst: false })
       .limit(50);
     if (preErr) throw preErr;
 
@@ -551,8 +639,8 @@ app.get("/api/archive/search", async (req, res) => {
         .select("*")
         .ilike("search_key", `%${q}%`)
         .not("search_key", "ilike", `${q}%`)
-        .order("order_date", { ascending: false })
-        .order("updated_at", { ascending: false })
+        .order("order_date", { ascending: false, nullsFirst: false })
+        .order("updated_at", { ascending: false, nullsFirst: false })
         .limit(50 - rows.length);
       if (conErr) throw conErr;
       rows = [...rows, ...(containsRows || [])];
@@ -577,10 +665,10 @@ app.post("/api/archive/lookup", async (req, res) => {
   try {
     const { data: rows, error } = await supabase
       .from("archive")
-      .select("search_key, storage_file, order_date")
+      .select("search_key, storage_file, order_date, updated_at")
       .in("search_key", keys)
-      .order("order_date", { ascending: false })
-      .order("updated_at", { ascending: false });
+      .order("order_date", { ascending: false, nullsFirst: false })
+      .order("updated_at", { ascending: false, nullsFirst: false });
     if (error) throw error;
 
     const map = {};
@@ -589,6 +677,7 @@ app.post("/api/archive/lookup", async (req, res) => {
       map[r.search_key].push({
         storage_file: r.storage_file,
         order_date: r.order_date,
+        updated_at: r.updated_at,
       });
     }
     res.json({ success: true, data: map });
@@ -611,8 +700,8 @@ app.get("/api/archive/all", async (req, res) => {
     }
 
     query = query
-      .order("order_date", { ascending: false })
-      .order("updated_at", { ascending: false });
+      .order("order_date", { ascending: false, nullsFirst: false })
+      .order("updated_at", { ascending: false, nullsFirst: false });
 
     if (!fetchAll) {
       query = query.range(offset, offset + limit - 1);

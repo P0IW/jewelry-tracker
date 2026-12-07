@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, Fragment } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, Fragment } from "react";
 import ReactDOM from "react-dom";
 import axios from "axios";
 import "./App.css";
@@ -29,6 +29,28 @@ const api = axios.create({ baseURL: API_URL });
 /** Archive search key of an order = design + code (concatenated, trimmed). */
 const orderKeyOf = (o) =>
   `${(o.design || "").trim()}${(o.code || "").trim()}`.trim();
+
+/** Sort archive rows LATEST-first (newest date on top). Rows without a date
+ *  (the old imported archive) are treated as the oldest, so what the user
+ *  sees next to an order is always the LATEST file number. */
+const cmpArchiveRows = (a, b) => {
+  const ad = String(a.order_date || "").trim();
+  const bd = String(b.order_date || "").trim();
+  if (ad !== bd) {
+    if (!ad) return 1; // no date = oldest → last
+    if (!bd) return -1;
+    return bd.localeCompare(ad); // ISO dates → descending
+  }
+  return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+};
+const sortArchiveRows = (rows) => [...(rows || [])].sort(cmpArchiveRows);
+
+/** Short date DD/MM for tiny chips. */
+const fmtShortDate = (iso) => {
+  const parts = String(iso || "").split("-");
+  if (parts.length !== 3) return iso || "";
+  return `${parts[2]}/${parts[1]}`;
+};
 
 /** Clipboard copy with fallback for non-secure contexts. */
 async function copyToClipboard(text) {
@@ -195,15 +217,39 @@ function EditModal({ item, onSave, onCancel }) {
 // ─── Generic Floating Context Menu (portal at root) ───────────────────────────
 function CtxMenu({ x, y, items, onClose }) {
   const ref = useRef(null);
+
+  // Keep the menu fully inside the viewport no matter its size
+  // (runs before the browser paints; re-checks after paint in case web-font
+  // loading changed the menu's width after the first measurement).
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const clamp = () => {
+      el.style.left =
+        Math.max(6, Math.min(x, window.innerWidth - el.offsetWidth - 8)) + "px";
+      el.style.top =
+        Math.max(6, Math.min(y, window.innerHeight - el.offsetHeight - 8)) +
+        "px";
+    };
+    clamp();
+    const raf = requestAnimationFrame(clamp);
+    return () => cancelAnimationFrame(raf);
+  }, [x, y]);
+
   useEffect(() => {
     const close = (e) => {
       if (ref.current && !ref.current.contains(e.target)) onClose();
     };
+    const esc = (e) => {
+      if (e.key === "Escape") onClose();
+    };
     document.addEventListener("mousedown", close);
     document.addEventListener("scroll", close, true);
+    document.addEventListener("keydown", esc);
     return () => {
       document.removeEventListener("mousedown", close);
       document.removeEventListener("scroll", close, true);
+      document.removeEventListener("keydown", esc);
     };
   }, [onClose]);
 
@@ -214,18 +260,24 @@ function CtxMenu({ x, y, items, onClose }) {
       style={{ top: y, left: x }}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      {items.map((it, i) => (
-        <button
-          key={i}
-          className={`ctx-item ${it.danger ? "ctx-delete" : ""}`}
-          onClick={() => {
-            onClose();
-            it.action();
-          }}
-        >
-          {it.label}
-        </button>
-      ))}
+      {items.map((it, i) =>
+        it.header ? (
+          <div key={i} className="ctx-header">
+            {it.label}
+          </div>
+        ) : (
+          <button
+            key={i}
+            className={`ctx-item ${it.danger ? "ctx-delete" : ""}`}
+            onClick={() => {
+              onClose();
+              it.action();
+            }}
+          >
+            {it.label}
+          </button>
+        )
+      )}
     </div>,
     document.body
   );
@@ -248,7 +300,9 @@ function ArchiveHint({ design, code, onCopy }) {
       try {
         const res = await api.get("/archive/search", { params: { q: key } });
         if (cancelled) return;
-        const rows = (res.data?.data || []).filter((r) => r.search_key === key);
+        const rows = sortArchiveRows(
+          (res.data?.data || []).filter((r) => r.search_key === key)
+        );
         setHit(
           rows.length
             ? {
@@ -532,18 +586,26 @@ function useCardDrag({ gridRef, columnsRef, groupedRef, setColumns }) {
 }
 
 // ─── Order Row ───────────────────────────────────────────────────────────────
-function OrderRow({ o, onToggle, onArchive, onMenu, readOnly, archiveHit, onCopyFile }) {
+function OrderRow({
+  o,
+  onToggle,
+  onArchive,
+  onMenu,
+  onCodesMenu,
+  readOnly,
+  movedToDate, // set = this order was carried to another day (shown on its original day)
+  archiveHit,
+  onCopyFile,
+}) {
   const isCutSent = !!o.is_cut_sent;
 
   const openMenu = (e) => {
-    if (readOnly) return;
+    // In read-only (past) days a LEFT click does nothing — only right-click
+    // opens the menu, which offers "نقل إلى اليوم".
+    if (readOnly && e.type === "click") return;
     e.preventDefault();
     e.stopPropagation();
-    const menuW = 155;
-    const menuH = 90;
-    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
-    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
-    onMenu({ x, y, order: o });
+    onMenu({ x: e.clientX, y: e.clientY, order: o });
   };
 
   return (
@@ -561,23 +623,45 @@ function OrderRow({ o, onToggle, onArchive, onMenu, readOnly, archiveHit, onCopy
       <span className="order-name">
         {o.design || <em className="empty-field">—</em>}
       </span>
+      {movedToDate && (
+        <span
+          className="moved-chip"
+          title={`⏩ نُقل هذا الطلب إلى ملف يوم ${fmtArchiveDate(movedToDate)}`}
+        >
+          ⏩ اليوم
+        </span>
+      )}
       {archiveHit && (
         <button
           type="button"
           className="archive-hit-chip"
-          title={`رقم الملف في الأرشيف${
-            archiveHit.date ? ` — ${fmtArchiveDate(archiveHit.date)}` : ""
-          }${
-            archiveHit.count > 1 ? ` (${archiveHit.count} ملفات)` : ""
-          } — انقر للنسخ`}
+          title={
+            `رقم الملف في الأرشيف (الأحدث)${
+              archiveHit.date ? ` — ${fmtArchiveDate(archiveHit.date)}` : ""
+            }` +
+            (archiveHit.count > 1
+              ? ` — ${archiveHit.count} ملفات، زر الفأرة الأيمن لعرضها كلها`
+              : "") +
+            " — انقر للنسخ"
+          }
           onClick={(e) => {
             e.stopPropagation();
             onCopyFile(archiveHit.file);
+          }}
+          onContextMenu={(e) => {
+            // Right-click on the code → small dropdown with ALL the file
+            // numbers of this design, ready to copy.
+            e.preventDefault();
+            e.stopPropagation();
+            onCodesMenu(e, archiveHit);
           }}
         >
           <span>📁</span>
           <span className="ahc-file">{archiveHit.file || "—"}</span>
           <span className="ahc-copy">📋</span>
+          {archiveHit.count > 1 && (
+            <span className="ahc-mult">▾{archiveHit.count}</span>
+          )}
         </button>
       )}
       <span className="order-weight">
@@ -631,9 +715,13 @@ function ClientCard({
   onToggle,
   onArchive,
   onMenu,
+  onCardMenu,
+  onCodesMenu,
   readOnly,
   isCapital,
   filterRegion,
+  viewingDate,
+  today,
   archiveHits,
   onCopyFile,
   isDragOrigin,
@@ -648,6 +736,23 @@ function ClientCard({
   // Highlight العاصمة cards only in الكل view
   const highlightCapital = isCapital && filterRegion === "الكل";
 
+  // Keeps the fast-entry flow going: after Enter adds the order, the cursor
+  // jumps straight back to التصميم — no mouse needed between orders.
+  const designInputRef = useRef(null);
+  const handleQuickFormSubmit = (e) => {
+    onSubmit(e, client);
+    designInputRef.current?.focus();
+  };
+
+  // Right-click anywhere on the card (except its inputs / order rows) opens
+  // the card menu — "نقل البطاقة إلى اليوم".
+  const handleCardContextMenu = (e) => {
+    const tag = e.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return; // keep the native paste menu
+    e.preventDefault();
+    onCardMenu(e, client);
+  };
+
   return (
     <div
       className={`client-card
@@ -655,6 +760,7 @@ function ClientCard({
         ${highlightCapital ? "card-capital" : ""}
       `}
       data-client={client}
+      onContextMenu={handleCardContextMenu}
     >
       {/* Drag handle — drag the card anywhere */}
       <div
@@ -695,8 +801,9 @@ function ClientCard({
       </div>
       {!readOnly && (
         <>
-          <form className="quick-add-form" onSubmit={(e) => onSubmit(e, client)}>
+          <form className="quick-add-form" onSubmit={handleQuickFormSubmit}>
             <input
+              ref={designInputRef}
               className="qa-design"
               placeholder="التصميم"
               value={qf.designName || ""}
@@ -752,7 +859,14 @@ function ClientCard({
             onToggle={onToggle}
             onArchive={onArchive}
             onMenu={onMenu}
+            onCodesMenu={onCodesMenu}
             readOnly={readOnly}
+            movedToDate={
+              // mark "gone to the next day" only on the order's ORIGINAL day
+              o.moved_to_date && o.order_date === (viewingDate || today)
+                ? o.moved_to_date
+                : null
+            }
             archiveHit={archiveHits[orderKeyOf(o)] || null}
             onCopyFile={onCopyFile}
           />
@@ -1217,7 +1331,9 @@ export default function App() {
 
   useEffect(() => {
     fetchSessions();
-    fetchOrders();
+    // fetch the day being VIEWED (null = today) — otherwise switching to a
+    // past day races against a today-refetch and shows the wrong orders
+    fetchOrders(viewingDate);
     const iv = setInterval(() => {
       fetchSessions();
       fetchOrders(viewingDate);
@@ -1247,18 +1363,27 @@ export default function App() {
   const handleQuickSubmit = async (e, client) => {
     e.preventDefault();
     const qf = quickForm[client] || {};
+    const design = String(qf.designName || "").trim();
+    const code = String(qf.code || "").trim();
+    const weight = String(qf.weight || "").trim();
+    // ignore a completely empty submit (Enter pressed too early)
+    if (!design && !code && !weight) return;
+    // clear the form IMMEDIATELY so the user can keep typing the next order
+    // right away (the cursor jumps back to التصميم in the card).
+    setQuickForm((p) => ({ ...p, [client]: {} }));
     try {
       await api.post("/orders", {
         clientName: client,
-        designName: qf.designName,
-        code: qf.code,
-        weight: qf.weight,
+        designName: design,
+        code,
+        weight,
       });
-      setQuickForm((p) => ({ ...p, [client]: {} }));
       await fetchOrders(today);
       await fetchSessions();
       addToast("✅ تم إضافة الطلب");
     } catch {
+      // restore what was typed so nothing is lost
+      setQuickForm((p) => ({ ...p, [client]: { designName: design, code, weight } }));
       addToast("❌ خطأ في الحفظ", "error");
     }
   };
@@ -1389,20 +1514,129 @@ export default function App() {
     ok ? addToast("✅ تم التصدير") : addToast("لا توجد طلبات للتصدير", "error");
   };
 
+  // ─── "نقلها الى اليوم" — carry a single order / a whole card to today ───
+  const moveOrder = async (order, moveToToday) => {
+    try {
+      await api.patch(`/orders/${order.id}/move`, {
+        moveTo: moveToToday ? "today" : null,
+      });
+      await fetchOrders(viewingDate);
+      addToast(
+        moveToToday
+          ? "⏩ نُقل الطلب إلى ملف اليوم"
+          : "↩️ أُلغي نقل الطلب — عاد إلى يومه الأصلي فقط"
+      );
+    } catch {
+      addToast("❌ تعذّر نقل الطلب", "error");
+    }
+  };
+
+  const moveClientCard = async (client, undo) => {
+    const fromDate = viewingDate || today;
+    try {
+      const res = await api.post("/orders/move-client", {
+        clientName: client,
+        fromDate,
+        undo,
+      });
+      const count = res.data?.count ?? 0;
+      if (!undo && count === 0) {
+        addToast("البطاقة كلها في ملف اليوم بالفعل", "error");
+        return;
+      }
+      await fetchOrders(viewingDate);
+      addToast(
+        undo
+          ? `↩️ أُرجعت البطاقة (${count} طلب) إلى يومها`
+          : `⏩ نُقلت البطاقة (${count} طلب) إلى ملف اليوم`
+      );
+    } catch {
+      addToast("❌ تعذّر نقل البطاقة", "error");
+    }
+  };
+
   // ─── Order context menu (right-click / click on an order row) ───
   const handleOrderMenu = ({ x, y, order }) => {
-    setCtxMenu({
-      x,
-      y,
-      items: [
-        { label: "✏️ تعديل الطلب", action: () => setEditOrder(order) },
-        {
-          label: "🗑 حذف الطلب",
-          danger: true,
-          action: () => setConfirmItem(order),
-        },
-      ],
+    const items = [];
+    if (!isReadOnly) {
+      // today's file — full editing, plus returning carried orders back
+      items.push({ label: "✏️ تعديل الطلب", action: () => setEditOrder(order) });
+      if (
+        order.moved_to_date &&
+        order.moved_to_date === today &&
+        order.order_date !== today
+      ) {
+        items.push({
+          label: "↩️ إرجاع الطلب إلى يومه الأصلي",
+          action: () => moveOrder(order, false),
+        });
+      }
+      items.push({
+        label: "🗑 حذف الطلب",
+        danger: true,
+        action: () => setConfirmItem(order),
+      });
+    } else {
+      // a past day — offer carrying the order to today / undoing it
+      if (order.moved_to_date) {
+        items.push({
+          label: "↩️ إلغاء النقل إلى اليوم",
+          action: () => moveOrder(order, false),
+        });
+      } else {
+        items.push({
+          label: "⏩ نقل الطلب إلى اليوم",
+          action: () => moveOrder(order, true),
+        });
+      }
+    }
+    if (!items.length) return;
+    setCtxMenu({ x, y, items });
+  };
+
+  // ─── Card context menu (right-click on a client card in a PAST day) ───
+  const handleCardMenu = (e, client) => {
+    // only past days offer "نقل البطاقة إلى اليوم"
+    if (!isReadOnly) return;
+    const list = grouped[client] || [];
+    const movedCount = list.filter((o) => o.moved_to_date).length;
+    const notMovedCount = list.length - movedCount;
+    const items = [];
+    if (notMovedCount > 0) {
+      items.push({
+        label: "⏩ نقل البطاقة كلها إلى اليوم",
+        action: () => moveClientCard(client, false),
+      });
+    }
+    if (movedCount > 0) {
+      items.push({
+        label: "↩️ إرجاع البطاقة (إلغاء النقل)",
+        action: () => moveClientCard(client, true),
+      });
+    }
+    if (!items.length) return;
+    setCtxMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
+  // ─── Codes dropdown (right-click on an order's archive file number) ───
+  const handleCodesMenu = (e, hit) => {
+    const all = hit?.all?.length
+      ? hit.all
+      : [{ file: hit?.file, date: hit?.date }];
+    const items = [
+      { header: true, label: `📁 ملفات هذا التصميم (${all.length})` },
+    ];
+    all.forEach((r, i) => {
+      const isLatest = i === 0;
+      items.push({
+        label:
+          `${isLatest ? "⭐" : "📋"} ${r.file || "—"}` +
+          (r.date ? ` — ${fmtArchiveDate(r.date)}` : "") +
+          (isLatest ? " (الأحدث)" : ""),
+        action: () => copyFile(r.file),
+      });
     });
+    setCtxMenu({ x: e.clientX, y: e.clientY, items });
   };
 
   // ─── Session context menu (right-click on a past session in sidebar) ───
@@ -1463,19 +1697,26 @@ export default function App() {
     let cancelled = false;
     const timer = setTimeout(async () => {
       const hits = {};
+      /** normalize one match list: LATEST first + keep every file number */
+      const collect = (rows) => {
+        const sorted = sortArchiveRows(rows);
+        return {
+          file: sorted[0].storage_file, // the LATEST file number (shown on the order)
+          date: sorted[0].order_date,
+          count: sorted.length,
+          all: sorted.map((r) => ({
+            file: r.storage_file,
+            date: r.order_date,
+          })),
+        };
+      };
       // Preferred: one batch request (new backend)
       try {
         const res = await api.post("/archive/lookup", { keys });
         if (cancelled) return;
         if (res.data?.success && res.data.data) {
           for (const [k, arr] of Object.entries(res.data.data)) {
-            if (Array.isArray(arr) && arr.length) {
-              hits[k] = {
-                file: arr[0].storage_file,
-                date: arr[0].order_date,
-                count: arr.length,
-              };
-            }
+            if (Array.isArray(arr) && arr.length) hits[k] = collect(arr);
           }
           setArchiveHits(hits);
           return;
@@ -1495,15 +1736,10 @@ export default function App() {
         );
         if (cancelled) return;
         results.forEach((r, i) => {
-          const rows = r?.data?.data || [];
-          const exact = rows.filter((row) => row.search_key === keys[i]);
-          if (exact.length) {
-            hits[keys[i]] = {
-              file: exact[0].storage_file,
-              date: exact[0].order_date,
-              count: exact.length,
-            };
-          }
+          const exact = (r?.data?.data || []).filter(
+            (row) => row.search_key === keys[i]
+          );
+          if (exact.length) hits[keys[i]] = collect(exact);
         });
         setArchiveHits(hits);
       } catch {
@@ -1837,9 +2073,13 @@ export default function App() {
                               onToggle={toggleStatus}
                               onArchive={toggleArchive}
                               onMenu={handleOrderMenu}
+                              onCardMenu={handleCardMenu}
+                              onCodesMenu={handleCodesMenu}
                               readOnly={isReadOnly}
                               isCapital={isCapitalClient(c)}
                               filterRegion={filterRegion}
+                              viewingDate={viewingDate}
+                              today={today}
                               archiveHits={archiveHits}
                               onCopyFile={copyFile}
                               isDragOrigin={drag?.client === c}
