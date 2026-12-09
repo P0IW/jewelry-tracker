@@ -190,7 +190,9 @@ function LoginPage({ onLogin }) {
 
       <form className="login-card" onSubmit={submit}>
         <div className="login-brand">
-          <span className="login-logo">💎</span>
+          <span className="login-logo">
+            <img src="/logo.png" alt="شعار تتبع الطلبات" />
+          </span>
           <h1>تتبع الطلبات</h1>
           <p>سجّل الدخول للمتابعة</p>
         </div>
@@ -2771,7 +2773,9 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="auth-splash">
-        <span className="auth-splash-logo">💎</span>
+        <span className="auth-splash-logo">
+          <img src="/logo.png" alt="شعار تتبع الطلبات" />
+        </span>
         <div className="spinner" />
       </div>
     );
@@ -2859,7 +2863,9 @@ export default function App() {
           ؟
         </button>
         <div className="header-brand">
-          <span className="brand-icon">💎</span>
+          <span className="brand-icon">
+            <img src="/logo.png" alt="شعار تتبع الطلبات" />
+          </span>
           <div>
             <h1>تتبع الطلبات</h1>
             <span className="brand-sub">
