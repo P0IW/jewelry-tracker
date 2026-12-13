@@ -1088,11 +1088,19 @@ body.cards-dragging * {
     flex-shrink: 0;
 }
 
-.order-name {
+.order-name-wrap {
+    /* name + karat/silver badges hug each other, then share the row's
+       remaining width; the badges never cover the name */
+    display: flex;
+    align-items: center;
+    gap: 4px;
     flex: 1;
+    min-width: 0;
+}
+.order-name {
     /* keep at least a sliver of the design name visible in crammed rows —
        the chips shrink instead (see .archive-hit-chip / .creator-chip) */
-    min-width: 26px;
+    min-width: 0;
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -1100,6 +1108,42 @@ body.cards-dragging * {
     color: var(--text);
     position: relative;
     z-index: 1;
+}
+
+/* ─── Karat / metal badges (parsed out of the design name) ─────────────── */
+.karat-badge {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 5px;
+    border-radius: 6px;
+    font-size: 0.62rem;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: 0.3px;
+    direction: ltr;
+    position: relative;
+    z-index: 1;
+    cursor: default;
+}
+.kb-gold {
+    /* golden glowy karat badge (750 / 916 / …) */
+    color: #43300e;
+    background: linear-gradient(135deg, #f8e3a9 0%, #e8b75d 55%, #c9883a 100%);
+    border: 1px solid rgba(255, 226, 150, 0.75);
+    box-shadow:
+        0 0 9px rgba(233, 180, 82, 0.55),
+        inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+.kb-silver {
+    /* grey metal badge (فضة / 925) */
+    color: #3f4650;
+    background: linear-gradient(135deg, #f3f5f8 0%, #ccd3da 55%, #a9b3bd 100%);
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    box-shadow:
+        0 0 6px rgba(172, 182, 192, 0.4),
+        inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 .order-weight {
     color: var(--text-3);
@@ -1118,46 +1162,111 @@ body.cards-dragging * {
 
 /* ─── Archive match: file-number chip on an order (click = copy) ─────────── */
 .archive-hit-chip {
+    /* compact folder button — the file number itself lives in the instant
+       hover tooltip, so the chip can never cover the order name anymore */
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    /* shrinks gracefully (file number ellipsizes) instead of pushing the
-       creator chip / design name out of the card in tight rows */
-    flex-shrink: 1;
-    min-width: 0;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 26px;
+    height: 22px;
+    padding: 0;
     background: var(--gold-dim);
     color: var(--gold);
     border: 1px solid rgba(184, 129, 58, 0.4);
-    border-radius: 4px;
-    padding: 1px 5px;
-    font-size: 0.62rem;
-    font-weight: 800;
+    border-radius: 6px;
     font-family: inherit;
     cursor: copy;
     direction: ltr;
     position: relative;
     z-index: 1;
-    max-width: 118px;
-    transition: background 0.12s, border-color 0.12s;
+    transition: background 0.12s, border-color 0.12s, transform 0.1s;
 }
-.archive-hit-chip:hover {
+.archive-hit-chip:hover,
+.archive-hit-chip:focus-visible {
     background: rgba(184, 129, 58, 0.3);
     border-color: var(--gold);
+    transform: translateY(-1px);
 }
-.archive-hit-chip .ahc-file,
-.archive-hit-chip .ahc-copy {
-    overflow: hidden;
-    text-overflow: ellipsis;
+.archive-hit-chip .ahc-folder {
+    width: 13px;
+    height: 13px;
+    display: block;
+    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.18));
+}
+.ahc-count {
+    /* tiny bubble with the number of files in the archive */
+    position: absolute;
+    top: -5px;
+    inset-inline-end: -6px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    background: var(--gold);
+    color: #fff;
+    font-size: 0.55rem;
+    font-weight: 800;
+    line-height: 1;
+    direction: ltr;
+    border: 1.5px solid var(--bg-card);
+}
+
+/* ─── Archive chip hover tooltip — appears INSTANTLY (no delay) ────────── */
+.archive-tip {
+    position: fixed;
+    z-index: 10000;
+    pointer-events: none;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 260px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 12px 7px;
+    border-radius: 11px;
+    background: rgba(24, 20, 14, 0.94);
+    border: 1px solid rgba(201, 146, 63, 0.45);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    animation: atIn 0.08s ease-out both;
+}
+.archive-tip.at-above {
+    transform: translate(-50%, -100%);
+}
+@keyframes atIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+.archive-tip .at-file {
+    color: #ecc470;
+    font-family: "JetBrains Mono", "Courier New", monospace;
+    font-weight: 800;
+    font-size: 0.88rem;
+    letter-spacing: 0.2px;
     white-space: nowrap;
 }
-.archive-hit-chip .ahc-file { font-family: "JetBrains Mono", "Courier New", monospace; max-width: 72px; min-width: 0; }
-.archive-hit-chip .ahc-copy { font-size: 0.58rem; opacity: 0.85; }
-.archive-hit-chip .ahc-mult {
-    font-size: 0.56rem;
-    font-weight: 800;
-    opacity: 0.75;
-    flex-shrink: 0;
-    direction: ltr;
+.archive-tip .at-meta {
+    color: #b7a98f;
+    font-size: 0.66rem;
+    font-weight: 600;
+    direction: rtl;
+    text-align: right;
+}
+.archive-tip .at-hint {
+    color: #8f8271;
+    font-size: 0.6rem;
+    direction: rtl;
+    text-align: right;
+    margin-top: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .archive-tip { animation: none; }
+    .archive-hit-chip { transition: none; }
 }
 
 /* ─── "نُقل إلى اليوم" chip — shown on the order's ORIGINAL day ────────── */

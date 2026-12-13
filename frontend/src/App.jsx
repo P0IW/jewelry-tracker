@@ -320,7 +320,7 @@ const TOUR_STEPS = [
     target: ".order-item",
     fallback: ".client-card",
     title: "سطر الطلب",
-    body: "يعرض الكود #، التصميم، رقم الملف من الأرشيف إن وُجد، ثم الوزن.\nالزر الأيمن على الطلب: تعديله أو حذفه أو «نقلها الى اليوم» — يبقى في يومه الأصلي مع علامة ⏩ أنه نُقل.",
+    body: "يعرض الكود #، التصميم، أيقونة الملف 📁 من الأرشيف إن وُجد، ثم الوزن.\nملاحظة: اكتب 750 أو 916 داخل التصميم → تظهر شارة ذهبية لامعة بجانب الاسم، واكتب فضة → شارة رمادية.\nالزر الأيمن على الطلب: تعديله أو حذفه أو «نقلها الى اليوم» — يبقى في يومه الأصلي مع علامة ⏩ أنه نُقل.",
   },
   {
     target: ".status-btns",
@@ -341,7 +341,7 @@ const TOUR_STEPS = [
   {
     target: ".archive-search-wrap",
     title: "البحث في الأرشيف",
-    body: "اكتب اسم التصميم + الكود (مثلاً: عائشة469) ليظهر بجانب الطلب آخر رقم ملف من الأرشيف.\nنقرة على الرقم = نسخه.\nالزر الأيمن عليه = كل أرقام الملفات القديمة، جاهزة للنسخ.",
+    body: "اكتب اسم التصميم + الكود (مثلاً: عائشة469) ليظهر بجانب الطلب أيقونة ملف 📁 من الأرشيف.\nمرّر الفأرة على الأيقونة → يظهر رقم الملف فوراً.\nنقرة عليها = نسخ الرقم، والزر الأيمن عليها = كل أرقام الملفات القديمة، جاهزة للنسخ.",
   },
   {
     target: ".archive-open-btn",
@@ -597,6 +597,49 @@ function GuidedTour({ onClose }) {
 /** Archive search key of an order = design + code (concatenated, trimmed). */
 const orderKeyOf = (o) =>
   `${(o.design || "").trim()}${(o.code || "").trim()}`.trim();
+
+// ─── Karat / metal badges parsed out of the design name ─────────────────────
+// The design field often carries the karat ("حلق دوبل 750") or the metal
+// ("نوارة - فضة"). Those tokens are pulled OUT of the displayed name and
+// shown as tiny badges instead, so the name stays clean and short.
+// This is DISPLAY ONLY: the stored design text (and with it the archive
+// match key) keeps the full text exactly as typed — nothing is re-saved.
+const KARAT_TOKENS = [
+  "999", "916", "925", "900", "875", "833", "750", // 3-digit purities
+  "24K", "22K", "21K", "18K", // letter forms
+];
+const KARAT_RE = new RegExp(
+  `(?<![\\d.,/])(?:${KARAT_TOKENS.join("|")})(?![\\d.,])`,
+  "gi"
+);
+// "فضة" as a whole word — not glued inside a longer Arabic word
+const SILVER_RE = /(?<![\u0621-\u064A])فضة(?![\u0621-\u064A])/g;
+const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+const normalizeDigits = (s) =>
+  String(s || "").replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
+
+/** design → { name, karats[], silver } — name = design minus the tokens. */
+const parseDesignSpecs = (design) => {
+  const raw = String(design || "");
+  if (!raw.trim()) return { name: raw, karats: [], silver: false };
+  // normalize Arabic-Indic digits (٧٥٠ → 750) so badges read uniformly
+  const text = normalizeDigits(raw);
+  const karats = [];
+  let silver = false;
+  const cleaned = text
+    .replace(KARAT_RE, (m) => {
+      karats.push(m.toUpperCase());
+      return " ";
+    })
+    .replace(SILVER_RE, () => {
+      silver = true;
+      return " ";
+    })
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s\-–—,،.]+/, "")
+    .replace(/[\s\-–—,،.]+$/, "");
+  return { name: cleaned.trim(), karats: [...new Set(karats)], silver };
+};
 
 /** The number inside a file code is the file's true age: the HIGHER the
  *  number, the NEWER the file ("07122026.3200" → 3200, "أرشيف2024-قديم" →
@@ -1185,6 +1228,30 @@ function OrderRow({
   onCopyFile,
 }) {
   const isCutSent = !!o.is_cut_sent;
+  // karat / silver badges parsed out of the design text (display only)
+  const { name: designName, karats, silver } = useMemo(
+    () => parseDesignSpecs(o.design),
+    [o.design]
+  );
+
+  // ─── Hover tooltip for the archive chip (appears INSTANTLY, no delay) ───
+  const [tip, setTip] = useState(null);
+  const showTip = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const above = r.bottom + 128 > vh; // flip up when close to the bottom
+    let cx = r.left + r.width / 2; // centered under/over the chip
+    cx = Math.min(Math.max(cx, 134), Math.max(vw - 134, 134)); // clamp to viewport
+    setTip({ cx, top: above ? r.top - 6 : r.bottom + 6, above });
+  };
+  const hideTip = () => setTip(null);
+  useEffect(() => {
+    if (!tip) return;
+    const hide = () => setTip(null);
+    window.addEventListener("scroll", hide, true); // any scroll closes it
+    return () => window.removeEventListener("scroll", hide, true);
+  }, [tip]);
 
   const openMenu = (e) => {
     // In read-only (past) days a LEFT click does nothing — only right-click
@@ -1207,8 +1274,25 @@ function OrderRow({
     >
       {isCutSent && <div className="cut-sent-line" />}
       <span className="order-code">#{o.code}</span>
-      <span className="order-name">
-        {o.design || <em className="empty-field">—</em>}
+      <span className="order-name-wrap">
+        <span className="order-name">
+          {designName ||
+            (karats.length || silver ? "" : <em className="empty-field">—</em>)}
+        </span>
+        {karats.map((k) => (
+          <span
+            key={k}
+            className={`karat-badge ${k === "925" ? "kb-silver" : "kb-gold"}`}
+            title={k === "925" ? "عيار 925 — فضة" : "عيار الذهب"}
+          >
+            {k}
+          </span>
+        ))}
+        {silver && (
+          <span className="karat-badge kb-silver" title="فضة">
+            فضة
+          </span>
+        )}
       </span>
       {movedToDate && (
         <span
@@ -1222,33 +1306,58 @@ function OrderRow({
         <button
           type="button"
           className="archive-hit-chip"
-          title={
-            `رقم الملف في الأرشيف (الأحدث)${
-              archiveHit.date ? ` — ${fmtArchiveDate(archiveHit.date)}` : ""
-            }` +
-            (archiveHit.count > 1
-              ? ` — ${archiveHit.count} ملفات، زر الفأرة الأيمن لعرضها كلها`
-              : "") +
-            " — انقر للنسخ"
-          }
+          aria-label={`رقم الملف في الأرشيف: ${archiveHit.file || "—"}${
+            archiveHit.count > 1 ? ` — ${archiveHit.count} ملفات` : ""
+          } — انقر للنسخ`}
+          onMouseEnter={showTip}
+          onMouseLeave={hideTip}
+          onFocus={showTip}
+          onBlur={hideTip}
           onClick={(e) => {
             e.stopPropagation();
             onCopyFile(archiveHit.file);
           }}
           onContextMenu={(e) => {
-            // Right-click on the code → small dropdown with ALL the file
-            // numbers of this design, ready to copy.
+            // Right-click → dropdown with ALL the file numbers of this design
             e.preventDefault();
             e.stopPropagation();
+            hideTip();
             onCodesMenu(e, archiveHit);
           }}
         >
-          <span>📁</span>
-          <span className="ahc-file">{archiveHit.file || "—"}</span>
-          <span className="ahc-copy">📋</span>
+          <svg className="ahc-folder" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"
+            />
+          </svg>
           {archiveHit.count > 1 && (
-            <span className="ahc-mult">▾{archiveHit.count}</span>
+            <span className="ahc-count">{archiveHit.count}</span>
           )}
+          {tip &&
+            ReactDOM.createPortal(
+              <div
+                className={`archive-tip${tip.above ? " at-above" : ""}`}
+                role="tooltip"
+                style={{ left: tip.cx, top: tip.top }}
+              >
+                <span className="at-file" dir="ltr">
+                  {archiveHit.file || "—"}
+                </span>
+                <span className="at-meta">
+                  {archiveHit.date
+                    ? `أحدث ملف — ${fmtArchiveDate(archiveHit.date)}`
+                    : "أحدث ملف"}
+                  {archiveHit.count > 1
+                    ? ` · ${archiveHit.count} ملفات في الأرشيف`
+                    : ""}
+                </span>
+                <span className="at-hint">
+                  انقر للنسخ · زر الفأرة الأيمن لعرضها كلها
+                </span>
+              </div>,
+              document.body
+            )}
         </button>
       )}
       <span className="order-weight">
