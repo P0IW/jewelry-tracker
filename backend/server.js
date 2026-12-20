@@ -398,12 +398,12 @@ const escLike = (s) => String(s).replace(/[\\%_]/g, (m) => "\\" + m);
 // the LEADING karat of a 4+ digit run is dropped so it still matches.
 // Applied to BOTH sides (the request key and the stored search_key), so
 // every twin spelling of the same design merges into one hit list.
-const ARCHIVE_CHAIN_RE = /(?<![\u0621-\u064A])(?:مع\s+)?(?:سلسلة|سلسة)(?:\s*(?:خشينة|خشنة))?(?![\u0621-\u064A])/g;
-const ARCHIVE_CHAIN_TEST = /(?<![\u0621-\u064A])(?:مع\s+)?(?:سلسلة|سلسة)(?:\s*(?:خشينة|خشنة))?(?![\u0621-\u064A])/; // no /g — safe .test()
+const ARCHIVE_CHAIN_RE = /(?<![\u0621-\u064A])(?:مع\s*)?(?:سلسلة|سلسله|سلسة|سلسه)(?:\s*(?:خشينة|خشينه|خشنة|خشنه))?(?![\u0621-\u064A])/g;
+const ARCHIVE_CHAIN_TEST = /(?<![\u0621-\u064A])(?:مع\s*)?(?:سلسلة|سلسله|سلسة|سلسه)(?:\s*(?:خشينة|خشينه|خشنة|خشنه))?(?![\u0621-\u064A])/; // no /g — safe .test()
 const ARCHIVE_KARAT_RE = /(?<![\d.,\/])(?:999|916|925|900|875|833|750|24K|22K|21K|18K)(?![\d.,])/gi;
 const ARCHIVE_KARAT_TEST = /(?<![\d.,\/])(?:999|916|925|900|875|833|750|24K|22K|21K|18K)(?![\d.,])/i;
-const ARCHIVE_SILVER_RE = /(?<![\u0621-\u064A])فضة(?![\u0621-\u064A])/g;
-const ARCHIVE_SILVER_TEST = /(?<![\u0621-\u064A])فضة(?![\u0621-\u064A])/;
+const ARCHIVE_SILVER_RE = /(?<![\u0621-\u064A])(?:فضة|فضه)(?![\u0621-\u064A])/g;
+const ARCHIVE_SILVER_TEST = /(?<![\u0621-\u064A])(?:فضة|فضه)(?![\u0621-\u064A])/;
 const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const archiveNormDigits = (s) =>
   String(s || "").replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
@@ -428,7 +428,7 @@ const archiveUnglueKarat = (s) =>
     })
     .replace(/(?<!\d)(?:24K|22K|21K|18K)(?=\d)/gi, "");
 const archiveKeyOf = (s) => {
-  const t = archiveNormDigits(String(s || ""));
+  const t = archiveNormDigits(String(s || "")).replace(/\u0640/g, ""); // tatweel
   if (ARCHIVE_TRAILING_CODE.test(t) && !/\d/.test(t.slice(0, -3)))
     return (
       archiveUnglueKarat(
@@ -438,7 +438,7 @@ const archiveKeyOf = (s) => {
           .replace(ARCHIVE_KARAT_RE, " ")
           .replace(ARCHIVE_SILVER_RE, " ")
       )
-        .replace(/\s+/g, "")
+        .replace(/[\s\-_،,]+/g, "")
         .toLowerCase() + t.slice(-3)
     );
   return archiveUnglueKarat(
@@ -447,7 +447,7 @@ const archiveKeyOf = (s) => {
       .replace(ARCHIVE_KARAT_RE, " ")
       .replace(ARCHIVE_SILVER_RE, " ")
   )
-    .replace(/\s+/g, "")
+    .replace(/[\s\-_،,]+/g, "")
     .toLowerCase();
 };
 
@@ -1053,6 +1053,7 @@ app.get("/api/archive/search", async (req, res) => {
     const nq = archiveNormDigits(q);
     if (
       /\s/.test(nq) ||
+      /[\u0640\-_،,]/.test(nq) ||
       ARCHIVE_CHAIN_TEST.test(nq) ||
       ARCHIVE_KARAT_TEST.test(nq) ||
       ARCHIVE_SILVER_TEST.test(nq) ||

@@ -1394,11 +1394,17 @@ body.cards-dragging * {
     flex: 0 1 auto;
     margin: 0;
 }
+/* Main (header) form — the hint floats under the form, kept COMPACT so it
+   never covers the toolbar row (with the archive search box) below it */
 .main-form-wrap .archive-hint {
     position: absolute;
     top: calc(100% + 5px);
     inset-inline-start: 0;
     min-width: 250px;
+    max-height: 17px;
+    padding: 1px 8px;
+    font-size: 0.65rem;
+    line-height: 1.2;
     z-index: 60;
     border: 1px solid rgba(184, 129, 58, 0.4);
     border-radius: var(--radius-sm);

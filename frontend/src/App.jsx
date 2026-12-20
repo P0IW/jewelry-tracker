@@ -610,7 +610,9 @@ const orderKeyOf = (o) =>
 // A karat at the END of the design glues to the code in the concatenated
 // key ("رحلة750469" = رحلة + 750 + 469): the LEADING karat of a 4+ digit
 // run is dropped, so it still matches. Applied to BOTH sides identically.
-const CHAIN_RE = /(?<![\u0621-\u064A])(?:مع\s+)?(?:سلسلة|سلسة)(?:\s*(?:خشينة|خشنة))?(?![\u0621-\u064A])/g;
+const CHAIN_RE = /(?<![\u0621-\u064A])(?:مع\s*)?(?:سلسلة|سلسله|سلسة|سلسه)(?:\s*(?:خشينة|خشينه|خشنة|خشنه))?(?![\u0621-\u064A])/g;
+// non-global twins — a /g regex is stateful and must never be used with .test()
+const CHAIN_TEST = /(?<![\u0621-\u064A])(?:مع\s*)?(?:سلسلة|سلسله|سلسة|سلسه)(?:\s*(?:خشينة|خشينه|خشنة|خشنه))?(?![\u0621-\u064A])/;
 const KARAT_TOKENS = [
   "999", "916", "925", "900", "875", "833", "750", // 3-digit purities
   "24K", "22K", "21K", "18K", // letter forms
@@ -619,8 +621,15 @@ const KARAT_RE = new RegExp(
   `(?<![\d.,/])(?:${KARAT_TOKENS.join("|")})(?![\d.,])`,
   "gi"
 );
-// "فضة" as a whole word — not glued inside a longer Arabic word
-const SILVER_RE = /(?<![\u0621-\u064A])فضة(?![\u0621-\u064A])/g;
+const KARAT_TEST = new RegExp(
+  `(?<![\d.,/])(?:${KARAT_TOKENS.join("|")})(?![\d.,])`,
+  "i"
+);
+// "فضة" / "فضه" as a whole word — not glued inside a longer Arabic word
+const SILVER_RE = /(?<![\u0621-\u064A])(?:فضة|فضه)(?![\u0621-\u064A])/g;
+const SILVER_TEST = /(?<![\u0621-\u064A])(?:فضة|فضه)(?![\u0621-\u064A])/;
+// tatweel (ـ) stretches words apart — folded away everywhere below
+const TATWEEL_RE = /\u0640/g;
 const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const normalizeDigits = (s) =>
   String(s || "").replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
@@ -645,10 +654,10 @@ const unglueKarat = (s) =>
     })
     .replace(/(?<!\d)(?:24K|22K|21K|18K)(?=\d)/gi, "");
 /** The shared archive normalizer: strip chain words + karat marks + فضة,
- *  fold Arabic-Indic digits, un-glue karats, drop ALL spaces, lowercase —
- *  keeping a trailing karat-shaped CODE intact. */
+ *  fold Arabic-Indic digits and tatweel, un-glue karats, drop ALL spaces and
+ *  list separators, lowercase — keeping a trailing karat-shaped CODE intact. */
 const normKey = (s) => {
-  const t = normalizeDigits(String(s || ""));
+  const t = normalizeDigits(String(s || "")).replace(TATWEEL_RE, "");
   if (TRAILING_KARAT_CODE.test(t) && !/\d/.test(t.slice(0, -3)))
     return (
       unglueKarat(
@@ -658,16 +667,64 @@ const normKey = (s) => {
           .replace(KARAT_RE, " ")
           .replace(SILVER_RE, " ")
       )
-        .replace(/\s+/g, "")
+        .replace(/[\s\-_،,]+/g, "")
         .toLowerCase() + t.slice(-3)
     );
   return unglueKarat(
     t.replace(CHAIN_RE, " ").replace(KARAT_RE, " ").replace(SILVER_RE, " ")
   )
-    .replace(/\s+/g, "")
+    .replace(/[\s\-_،,]+/g, "")
     .toLowerCase();
 };
 const orderCiKeyOf = (o) => normKey(orderKeyOf(o));
+
+// ─── Backend-proof archive queries ───────────────────────────────────────────
+// The frontend asks the BACKEND for archive rows — and the backend version
+// actually deployed may or may not know how to ignore the spec words itself.
+// So every archive query is sent as a short list of candidate spellings —
+// the raw key first, then progressively cleaner ones (spec words out /
+// spaces out / case folded). Whatever the backend understands, one of the
+// candidates is the clean stored spelling ("سارة469") and finds the rows:
+// "سارة مع سلسلة 469" is searched as "سارة469" exactly as you asked.
+// The candidates are only a TRANSPORT — every hit is still verified
+// client-side with normKey, so a looser candidate can never create a false
+// match (and the trailing-code protection keeps codes like #750 intact).
+const hasSpecNoise = (s) => {
+  const t = normalizeDigits(String(s || "")).replace(TATWEEL_RE, "");
+  if (/\s/.test(t) || /[-_،,]/.test(t) || /[٠-٩]/.test(String(s || "")))
+    return true;
+  if (CHAIN_TEST.test(t) || KARAT_TEST.test(t) || SILVER_TEST.test(t))
+    return true;
+  // a karat glued to the code ("رحلة750469") — the un-glue changes the key
+  return unglueKarat(t) !== t;
+};
+/** "سارة مع سلسلة469" → ["سارة مع سلسلة469", "سارة469", "سارة 469"] */
+const archiveQueryCandidates = (key) => {
+  const raw = String(key || "").trim();
+  if (!raw) return [];
+  const list = [raw];
+  if (!hasSpecNoise(raw)) return list;
+  // fully normalized spelling — what the stored key most likely looks like
+  const compact = normKey(raw);
+  if (compact && compact.length > 1 && !list.includes(compact)) list.push(compact);
+  // spec words out but spaces kept — for stored keys that keep a space
+  const t = normalizeDigits(raw).replace(TATWEEL_RE, "");
+  const stripSpaced = (str) =>
+    str
+      .replace(CHAIN_RE, " ")
+      .replace(KARAT_RE, " ")
+      .replace(SILVER_RE, " ")
+      .replace(/\s+/g, " ")
+      .replace(/^[\s\-_،,]+|[\s\-_،,]+$/g, "")
+      .trim();
+  const spaced = (
+    TRAILING_KARAT_CODE.test(t) && !/\d/.test(t.slice(0, -3))
+      ? stripSpaced(t.slice(0, -3)) + t.slice(-3) // trailing code stays intact
+      : stripSpaced(t)
+  );
+  if (spaced && spaced.length > 1 && !list.includes(spaced)) list.push(spaced);
+  return list;
+};
 
 // ─── Per-user identity colors (who wrote the order) ─────────────────────────
 // Every username gets its own STABLE color: the little avatar bubble and the
@@ -734,15 +791,16 @@ function UserAvatar({ name, className }) {
 const parseDesignSpecs = (design) => {
   const raw = String(design || "");
   if (!raw.trim()) return { name: raw, karats: [], silver: false, chain: null };
-  // normalize Arabic-Indic digits (٧٥٠ → 750) so badges read uniformly
-  const text = normalizeDigits(raw);
+  // normalize Arabic-Indic digits (٧٥٠ → 750) and drop tatweel so badges
+  // read uniformly
+  const text = normalizeDigits(raw).replace(TATWEEL_RE, "");
   const karats = [];
   let silver = false;
   let chain = null;
   const cleaned = text
     .replace(CHAIN_RE, (m) => {
-      // a rough chain (خشينة / خشنة) beats a plain one if both appear
-      chain = /خشينة|خشنة/.test(m) ? "rough" : "plain";
+      // a rough chain (خشينة / خشنة / ه spellings) beats a plain one
+      chain = /خشين[ةه]|خشن[ةه]/.test(m) ? "rough" : "plain";
       return " ";
     })
     .replace(KARAT_RE, (m) => {
@@ -1048,26 +1106,30 @@ function ArchiveHint({ design, code, onCopy }) {
         return;
       }
       try {
-        const res = await api.get("/archive/search", { params: { q: key } });
-        if (cancelled) return;
         // spec-token-blind, space-blind, case-blind: the archive treats
         // "مريم مع سلسلة469" == "مريم469" == "رحلة750469" == "رحلة469" ==
         // "Mayar001" == "mayar001" — chain words, karat marks and فضة are
-        // order info, never part of the archived name
-        const rows = sortArchiveRows(
-          (res.data?.data || []).filter(
-            (r) => normKey(r.search_key) === normKey(key)
-          )
-        );
-        setHit(
-          rows.length
-            ? {
-                file: rows[0].storage_file,
-                date: rows[0].order_date,
-                count: rows.length,
-              }
-            : null
-        );
+        // order info, never part of the archived name. The raw spelling is
+        // queried first, then the CLEANER candidates (the spec words are
+        // stripped HERE, in the frontend) — so the hint works even when the
+        // deployed backend is an older one that doesn't strip them itself.
+        const nk = normKey(key);
+        for (const q of archiveQueryCandidates(key)) {
+          const res = await api.get("/archive/search", { params: { q } });
+          if (cancelled) return;
+          const rows = sortArchiveRows(
+            (res.data?.data || []).filter((r) => normKey(r.search_key) === nk)
+          );
+          if (rows.length) {
+            setHit({
+              file: rows[0].storage_file,
+              date: rows[0].order_date,
+              count: rows.length,
+            });
+            return;
+          }
+        }
+        if (!cancelled) setHit(null);
       } catch {
         if (!cancelled) setHit(null);
       }
@@ -1773,12 +1835,27 @@ function ArchiveSearch() {
     debounceRef.current = setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await api.get("/archive/search", {
-          params: { q: query.trim() },
-        });
-        setResults(
-          res.data.success && Array.isArray(res.data.data) ? res.data.data : []
-        );
+        // The query may carry spec words (مع سلسلة / سلسلة خشينة / فضة /
+        // 750 …) the stored keys don't use — so the search itself IGNORES
+        // them: the raw text is queried first, then the cleaner spellings,
+        // and "سارة مع سلسلة 469" is searched as "سارة469" — no matter
+        // which backend version answers (the words are stripped HERE too).
+        let rows = [];
+        for (const q of archiveQueryCandidates(query.trim())) {
+          try {
+            const res = await api.get("/archive/search", {
+              params: { q },
+            });
+            rows =
+              res.data.success && Array.isArray(res.data.data)
+                ? res.data.data
+                : [];
+          } catch {
+            rows = [];
+          }
+          if (rows.length) break;
+        }
+        setResults(rows);
       } catch {
         setResults([]);
       } finally {
@@ -2995,28 +3072,37 @@ export default function App() {
 
       // Keys the batch could not fill — either the deployed backend is an
       // older one, or the name really is new to the archive. A per-key
-      // search settles it (search matches names spec-token/space/case-blind).
+      // search settles it: the RAW spelling is tried first, then the
+      // CLEANER candidates (the frontend strips the spec words itself), so
+      // "سارة مع سلسلة469" still finds the archived "سارة469" even when
+      // the deployed backend doesn't ignore those words on its own.
       const missing = keys.filter((k) => !hits[normKey(k)]);
       if (batchOk && !missing.length) {
         setArchiveHits(hits);
         return;
       }
-      // Fallback: exact (case-insensitive) search per key
+      // Fallback: exact search per key, through the candidate spellings
       try {
         const list = batchOk ? missing : keys;
-        const results = await Promise.all(
-          list.map((k) =>
-            api
-              .get("/archive/search", { params: { q: k } })
-              .catch(() => null)
-          )
-        );
+        const tryKey = async (k) => {
+          const nk = normKey(k);
+          for (const q of archiveQueryCandidates(k)) {
+            try {
+              const res = await api.get("/archive/search", { params: { q } });
+              const exact = (res.data?.data || []).filter(
+                (row) => normKey(row.search_key) === nk
+              );
+              if (exact.length) return exact;
+            } catch {
+              /* try the next candidate spelling */
+            }
+          }
+          return null;
+        };
+        const results = await Promise.all(list.map(tryKey));
         if (cancelled) return;
-        list.forEach((k, i) => {
-          const exact = (results[i]?.data?.data || []).filter(
-            (row) => normKey(row.search_key) === normKey(k)
-          );
-          if (exact.length) hits[normKey(k)] = collect(exact);
+        results.forEach((rows, i) => {
+          if (rows && rows.length) hits[normKey(list[i])] = collect(rows);
         });
         setArchiveHits(hits);
       } catch {
