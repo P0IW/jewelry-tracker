@@ -1422,16 +1422,20 @@ function OrderRow({
     [o.design]
   );
 
-  // ─── Hover tooltip for the archive chip (appears INSTANTLY, no delay) ───
+  // ─── Instant hover tooltips (no delay) — ONE portal serves BOTH chips ──
+  // The archive folder chip (its file number) and the creator avatar (who
+  // wrote the order) share one tooltip state; the kind carries its own
+  // geometry — the estimated tooltip height for the flip-above check and
+  // the half-width used to clamp the tooltip center inside the viewport.
   const [tip, setTip] = useState(null);
-  const showTip = (e) => {
+  const showTip = (kind, h, half) => (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const above = r.bottom + 128 > vh; // flip up when close to the bottom
+    const above = r.bottom + h + 8 > vh; // flip up when close to the bottom
     let cx = r.left + r.width / 2; // centered under/over the chip
-    cx = Math.min(Math.max(cx, 134), Math.max(vw - 134, 134)); // clamp to viewport
-    setTip({ cx, top: above ? r.top - 6 : r.bottom + 6, above });
+    cx = Math.min(Math.max(cx, half), Math.max(vw - half, half)); // clamp
+    setTip({ kind, cx, top: above ? r.top - 6 : r.bottom + 6, above });
   };
   const hideTip = () => setTip(null);
   useEffect(() => {
@@ -1462,67 +1466,70 @@ function OrderRow({
     >
       {isCutSent && <div className="cut-sent-line" />}
       <span className="order-code">#{o.code}</span>
-      <span className="order-name-wrap">
-        {/* parseDesignSpecs never returns an empty name for a non-empty
-            design (token-only designs fall back to their raw text), so the
-            row can never end up nameless — "سلسلة" stays visible as a name */}
-        <span className="order-name">
-          {designName || <em className="empty-field">—</em>}
-        </span>
-        {karats.map((k) => (
-          <span
-            key={k}
-            className={`karat-badge ${k === "925" ? "kb-silver" : "kb-gold"}`}
-            title={k === "925" ? "عيار 925 — فضة" : "عيار الذهب"}
-          >
-            {k}
-          </span>
-        ))}
-        {silver && (
-          <span className="karat-badge kb-silver" title="فضة">
-            فضة
-          </span>
-        )}
-        {chain && (
-          <span
-            className={`chain-badge ${chain === "rough" ? "cb-rough" : "cb-plain"}`}
-            aria-label={
-              chain === "rough" ? "سلسلة خشينة" : "سلسلة"
-            }
-            title={
-              chain === "rough"
-                ? "سلسلة خشينة — الطلب يحتاج سلسلة خشينة (الشارة البرونزية)"
-                : "سلسلة — الطلب يحتاج سلسلة عادية (الشارة الزرقاء)"
-            }
-          >
-            {/* ICON-ONLY (26px — same footprint as the archive folder chip):
-                the badge can never crowd or hide the order name. Plain chain
-                = a fine two-link icon in steel blue; rough chain = a beaded
-                heavy-chain icon in bronze. The tooltip says which kind. */}
-            <svg className="cb-link" viewBox="0 0 24 24" aria-hidden="true">
-              {chain === "rough" ? (
-                /* beaded heavy chain — سلسلة خشينة / خشنة */
-                <path
-                  fill="currentColor"
-                  d="M3.1 12a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 0 1-5.8 0Zm6 0a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 0 1-5.8 0Zm6 0a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 0 1-5.8 0Z"
-                />
-              ) : (
-                /* fine chain link — سلسلة عادية */
-                <path
-                  fill="currentColor"
-                  d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"
-                />
-              )}
-            </svg>
-          </span>
-        )}
-      </span>
       {movedToDate && (
         <span
           className="moved-chip"
           title={`⏩ نُقل هذا الطلب إلى ملف يوم ${fmtArchiveDate(movedToDate)}`}
         >
           ⏩ اليوم
+        </span>
+      )}
+      {/* ONE LINE per row, always — every element has its OWN fixed slot:
+          code → ⏩ moved → the order name → chain → karat/silver → archive
+          chip → weight → status → creator avatar. The name is the only
+          flexible piece: it absorbs the row's leftover width (so the slots
+          after it line up in one clean column with the rows above and
+          below) and ellipsizes when the card is narrow — nothing ever
+          wraps to a second line. parseDesignSpecs never returns an empty
+          name for a non-empty design (token-only designs fall back to
+          their raw text), so the row can never end up nameless. */}
+      <span className="order-name">
+        {designName || <em className="empty-field">—</em>}
+      </span>
+      {chain && (
+        <span
+          className={`chain-badge ${chain === "rough" ? "cb-rough" : "cb-plain"}`}
+          aria-label={chain === "rough" ? "سلسلة خشينة" : "سلسلة"}
+          title={
+            chain === "rough"
+              ? "سلسلة خشينة — الطلب يحتاج سلسلة خشينة (الشارة البرونزية)"
+              : "سلسلة — الطلب يحتاج سلسلة عادية (الشارة الزرقاء)"
+          }
+        >
+          {/* ICON-ONLY (26px — same footprint as the archive folder chip):
+              its own slot right after the name, so it can never crowd the
+              name or sit on top of the karat badge. Plain chain = a fine
+              two-link icon in steel blue; rough chain = a beaded
+              heavy-chain icon in bronze. The tooltip says which kind. */}
+          <svg className="cb-link" viewBox="0 0 24 24" aria-hidden="true">
+            {chain === "rough" ? (
+              /* beaded heavy chain — سلسلة خشينة / خشنة */
+              <path
+                fill="currentColor"
+                d="M3.1 12a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 0 1-5.8 0Zm6 0a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 0 1-5.8 0Zm6 0a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 0 1-5.8 0Z"
+              />
+            ) : (
+              /* fine chain link — سلسلة عادية */
+              <path
+                fill="currentColor"
+                d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"
+              />
+            )}
+          </svg>
+        </span>
+      )}
+      {karats.map((k) => (
+        <span
+          key={k}
+          className={`karat-badge ${k === "925" ? "kb-silver" : "kb-gold"}`}
+          title={k === "925" ? "عيار 925 — فضة" : "عيار الذهب"}
+        >
+          {k}
+        </span>
+      ))}
+      {silver && (
+        <span className="karat-badge kb-silver" title="فضة">
+          فضة
         </span>
       )}
       {archiveHit && (
@@ -1532,9 +1539,9 @@ function OrderRow({
           aria-label={`رقم الملف في الأرشيف: ${archiveHit.file || "—"}${
             archiveHit.count > 1 ? ` — ${archiveHit.count} ملفات` : ""
           } — انقر للنسخ`}
-          onMouseEnter={showTip}
+          onMouseEnter={showTip("archive", 128, 134)}
           onMouseLeave={hideTip}
-          onFocus={showTip}
+          onFocus={showTip("archive", 128, 134)}
           onBlur={hideTip}
           onClick={(e) => {
             e.stopPropagation();
@@ -1557,30 +1564,6 @@ function OrderRow({
           {archiveHit.count > 1 && (
             <span className="ahc-count">{archiveHit.count}</span>
           )}
-          {tip &&
-            ReactDOM.createPortal(
-              <div
-                className={`archive-tip${tip.above ? " at-above" : ""}`}
-                role="tooltip"
-                style={{ left: tip.cx, top: tip.top }}
-              >
-                <span className="at-file" dir="ltr">
-                  {archiveHit.file || "—"}
-                </span>
-                <span className="at-meta">
-                  {archiveHit.date
-                    ? `أحدث ملف — ${fmtArchiveDate(archiveHit.date)}`
-                    : "أحدث ملف"}
-                  {archiveHit.count > 1
-                    ? ` · ${archiveHit.count} ملفات في الأرشيف`
-                    : ""}
-                </span>
-                <span className="at-hint">
-                  انقر للنسخ · زر الفأرة الأيمن لعرضها كلها
-                </span>
-              </div>,
-              document.body
-            )}
         </button>
       )}
       <span className="order-weight">
@@ -1621,19 +1604,68 @@ function OrderRow({
         </button>
       </div>
       {o.creator && (
+        // ICON-ONLY creator mark: the name (Maro / Mstt / فاطمة…) no
+        // longer sits on the row — the colored bubble alone says who wrote
+        // the order (each user has a stable color), and hovering it pops
+        // the instant tooltip with the full name. That hands a whole
+        // name-width of space back to the order line.
         <span
           className="creator-chip"
-          title={`كتب هذا الطلب: ${o.creator}`}
+          aria-label={`كتب هذا الطلب: ${o.creator} — مرّر الفأرة لرؤية الاسم`}
+          onMouseEnter={showTip("creator", 64, 90)}
+          onMouseLeave={hideTip}
         >
           <UserAvatar name={o.creator} className="creator-avatar" />
-          <span
-            className="creator-name"
-            style={{ color: userColorOf(o.creator).ink }}
-          >
-            {o.creator}
-          </span>
         </span>
       )}
+      {tip &&
+        ReactDOM.createPortal(
+          tip.kind === "creator" ? (
+            <div
+              className={`archive-tip tip-creator${tip.above ? " at-above" : ""}`}
+              role="tooltip"
+              style={{
+                left: tip.cx,
+                top: tip.top,
+                borderColor: userColorOf(o.creator).bd,
+              }}
+            >
+              <span className="at-who">
+                <UserAvatar name={o.creator} className="at-who-avatar" />
+                <b
+                  className="at-who-name"
+                  dir="auto"
+                  style={{ color: userColorOf(o.creator).ink }}
+                >
+                  {o.creator}
+                </b>
+              </span>
+              <span className="at-hint">كتب هذا الطلب</span>
+            </div>
+          ) : (
+            <div
+              className={`archive-tip${tip.above ? " at-above" : ""}`}
+              role="tooltip"
+              style={{ left: tip.cx, top: tip.top }}
+            >
+              <span className="at-file" dir="ltr">
+                {archiveHit.file || "—"}
+              </span>
+              <span className="at-meta">
+                {archiveHit.date
+                  ? `أحدث ملف — ${fmtArchiveDate(archiveHit.date)}`
+                  : "أحدث ملف"}
+                {archiveHit.count > 1
+                  ? ` · ${archiveHit.count} ملفات في الأرشيف`
+                  : ""}
+              </span>
+              <span className="at-hint">
+                انقر للنسخ · زر الفأرة الأيمن لعرضها كلها
+              </span>
+            </div>
+          ),
+          document.body
+        )}
     </div>
   );
 }

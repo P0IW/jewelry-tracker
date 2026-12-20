@@ -1042,10 +1042,12 @@ body.cards-dragging * {
 /* ─── Order Item ─────────────────────────────────────────────────────────── */
 .order-item {
     display: flex;
-    /* wrap: when the card is too narrow to fit everything on one line
-       (karat + chain badges + folder chip + status buttons together), the
-       trailing items move to a second line instead of crushing the name */
-    flex-wrap: wrap;
+    /* ONE LINE per row, always: every element has its OWN fixed slot
+       (chain → karat/silver → folder chip → weight → status → creator
+       bubble) and the design name is the only flexible piece — it absorbs
+       the leftover width and ellipsizes when the card is narrow, so the
+       row can never spill onto a second line */
+    flex-wrap: nowrap;
     align-items: center;
     padding: 5px 8px;
     gap: 5px;
@@ -1092,25 +1094,14 @@ body.cards-dragging * {
     flex-shrink: 0;
 }
 
-.order-name-wrap {
-    /* name + karat/silver/chain badges hug each other, then share the row's
-       remaining width. The wrap CLAIMS at least 64px of the row (the name
-       keeps 60px inside it), so the badges and chips never cover the name;
-       when the row is too crowded, the row wraps its trailing items to a
-       second line and the badges wrap inside this wrap instead. */
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex: 1;
-    min-width: 64px;
-    flex-wrap: wrap;
-}
 .order-name {
-    /* the design name always keeps a readable sliver of space (badges
-       wrap below it when the row is crowded, they never crush it) —
-       the chips shrink instead (see .archive-hit-chip / .creator-chip) */
-    flex: 0 1 auto;
-    min-width: 60px;
+    /* the design name sits between the code and the chain badge — the
+       ONLY flexible slot on the row: it grows to drink up the leftover
+       width (so every fixed slot after it lines up in a clean column with
+       the rows above and below) and shrinks with an ellipsis when the
+       card is narrow; the badges keep their own places and never move */
+    flex: 1 1 auto;
+    min-width: 36px;
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -1322,6 +1313,38 @@ body.cards-dragging * {
 @media (prefers-reduced-motion: reduce) {
     .archive-tip { animation: none; }
     .archive-hit-chip { transition: none; }
+}
+
+/* ─── Creator-avatar hover tooltip — same glassy panel, the USER's color ── */
+.tip-creator {
+    /* narrower than the archive panel — it carries just the name; the
+       border color is overridden INLINE with the hovered user's identity
+       color, so Maro's tooltip is gold, Mstt's is blue… */
+    max-width: 190px;
+}
+.archive-tip .at-who {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    direction: rtl;
+}
+.archive-tip .at-who-avatar {
+    flex-shrink: 0;
+    width: 19px;
+    height: 19px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 0.66rem;
+    font-weight: 800;
+}
+.archive-tip .at-who-name {
+    font-size: 0.9rem;
+    font-weight: 800;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
 }
 
 /* ─── "نُقل إلى اليوم" chip — shown on the order's ORIGINAL day ────────── */
@@ -2085,8 +2108,13 @@ body.cards-dragging * {
     /* Drag handle always visible on touch (no hover) */
     .drag-handle { opacity: 1; width: 26px; height: 26px; font-size: 1.15rem; }
 
-    .order-item { padding: 6px 8px; gap: 4px; }
-    .s-btn { width: 26px; height: 26px; font-size: 0.8rem; }
+    /* one line on phones too: tighter gaps, a slimmer code pill, and the
+       name may collapse to a bare ellipsis so the fixed slots never push
+       past the card edge */
+    .order-item { padding: 6px 8px; gap: 3px; }
+    .order-name { min-width: 0; }
+    .order-code { min-width: 0; padding: 2px 3px; }
+    .s-btn { width: 24px; height: 24px; font-size: 0.8rem; }
 
     .mobile-form-row .mf-input,
     .mobile-form-row .mf-select {
@@ -2663,51 +2691,45 @@ body.cards-dragging * {
 }
 
 /* ─── Creator chip on order rows (who wrote the order) ────────────────────── */
-/* Each user has their own identity color (userColorOf in App.jsx) — the
-   avatar bubble and the name next to it are painted inline with it; these
-   rules are the shape/fallback. */
+/* ICON-ONLY mark: the colored M bubble IS the whole mark — the name (Maro /
+   Mstt / فاطمة…) lives in the instant hover tooltip instead of on the
+   row, which hands a full name-width of space back to the order line.
+   Each user's identity color (userColorOf in App.jsx) paints the bubble
+   inline; these rules are the shape/fallback. */
 .creator-chip {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    /* shrinks instead of spilling past the card edge — the name
-       ellipsizes, the avatar never does */
-    flex-shrink: 1;
-    min-width: 0;
-    overflow: hidden;
+    justify-content: center;
+    flex-shrink: 0;
+    padding: 2px; /* a hair of hover-area around the small bubble */
     margin-inline-start: 2px;
     direction: rtl;
+    cursor: default;
 }
 .creator-avatar {
     flex-shrink: 0;
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     display: flex;
     align-items: center;
     justify-content: center;
     border-radius: 50%;
     background: var(--gold-dim);
     color: var(--gold);
-    font-size: 0.58rem;
+    font-size: 0.6rem;
     font-weight: 800;
     border: 1px solid rgba(184, 129, 58, 0.25);
+    transition: transform 0.12s;
 }
-.creator-name {
-    font-size: 0.62rem;
-    font-weight: 700;
-    color: var(--text-3);
-    max-width: 64px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+/* hovering the bubble is the "who wrote this?" gesture — it swells a
+   touch so it reads as hoverable, then the tooltip carries the name */
+.creator-chip:hover .creator-avatar {
+    transform: scale(1.18);
 }
 /* every user's color stays readable on the dark background */
-[data-theme="dark"] .creator-name { filter: brightness(1.45) saturate(1.15); }
 [data-theme="dark"] .users-name { filter: brightness(1.4); }
 [data-theme="dark"] .user-chip-name { filter: brightness(1.3); }
-@media (max-width: 780px) {
-    .creator-name { display: none; }
-}
+[data-theme="dark"] .at-who-name { filter: brightness(1.45) saturate(1.15); }
 
 /* ═══════════════════════════════════════════════════════════════════════════
    GUIDED TOUR — first-time explanation of every feature
