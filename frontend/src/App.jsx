@@ -320,7 +320,7 @@ const TOUR_STEPS = [
     target: ".order-item",
     fallback: ".client-card",
     title: "سطر الطلب",
-    body: "يعرض الكود #، التصميم، أيقونة الملف 📁 من الأرشيف إن وُجد، ثم الوزن.\nملاحظة: اكتب 750 أو 916 داخل التصميم → تظهر شارة ذهبية لامعة بجانب الاسم، واكتب فضة → شارة رمادية.\nالزر الأيمن على الطلب: تعديله أو حذفه أو «نقلها الى اليوم» — يبقى في يومه الأصلي مع علامة ⏩ أنه نُقل.",
+    body: "يعرض الكود #، التصميم، أيقونة الملف 📁 من الأرشيف إن وُجد، ثم الوزن.\nملاحظة: اكتب 750 أو 916 داخل التصميم → تظهر شارة ذهبية لامعة بجانب الاسم، واكتب فضة → شارة رمادية.\nواكتب «مع سلسلة» أو «مع سلسلة خشينة» بعد اسم التصميم → تظهر شارة سلسلة زرقاء أو برونزية بجانب الاسم، ولا تمنع مطابقة الأرشيف: «مريم مع سلسلة 469» تجد ملف «مريم469» المحفوظ.\nالزر الأيمن على الطلب: تعديله أو حذفه أو «نقلها الى اليوم» — يبقى في يومه الأصلي مع علامة ⏩ أنه نُقل.",
   },
   {
     target: ".status-btns",
@@ -598,11 +598,17 @@ function GuidedTour({ onClose }) {
 const orderKeyOf = (o) =>
   `${(o.design || "").trim()}${(o.code || "").trim()}`.trim();
 
-// ─── Case-insensitive archive matching ─────────────────────────────────────
-// To the archive, Mayar001 / mayar001 / MAYAR001 are the SAME name — a design
-// written in a different case than the archived one must still match.
-const ciStr = (s) => String(s || "").trim().toLowerCase();
-const orderCiKeyOf = (o) => ciStr(orderKeyOf(o));
+// ─── Chain-blind, space-blind, case-blind archive matching ─────────────────
+// To the archive, Mayar001 / mayar001 / MAYAR001 are the SAME name, spaces
+// don't matter (مريم 469 == مريم469), and chain words inside the design are
+// ORDER info, not part of the name: "مريم مع سلسلة 469" is the design
+// "مريم" that comes WITH a chain, so it must still match the archived
+// "مريم469" and show its file number. Variants: سلسلة / سلسة, rough chain
+// خشينة / خشنة, each with an optional leading مع.
+const CHAIN_RE = /(?<![\u0621-\u064A])(?:مع\s+)?(?:سلسلة|سلسة)(?:\s*(?:خشينة|خشنة))?(?![\u0621-\u064A])/g;
+const stripChain = (s) => String(s || "").replace(CHAIN_RE, " ");
+const normKey = (s) => stripChain(String(s || "")).replace(/\s+/g, "").toLowerCase();
+const orderCiKeyOf = (o) => normKey(orderKeyOf(o));
 
 // ─── Per-user identity colors (who wrote the order) ─────────────────────────
 // Every username gets its own STABLE color: the little avatar bubble and the
@@ -650,12 +656,15 @@ function UserAvatar({ name, className }) {
   );
 }
 
-// ─── Karat / metal badges parsed out of the design name ─────────────────────
-// The design field often carries the karat ("حلق دوبل 750") or the metal
-// ("نوارة - فضة"). Those tokens are pulled OUT of the displayed name and
-// shown as tiny badges instead, so the name stays clean and short.
-// This is DISPLAY ONLY: the stored design text (and with it the archive
-// match key) keeps the full text exactly as typed — nothing is re-saved.
+// ─── Karat / metal / chain badges parsed out of the design name ─────────────
+// The design field often carries the karat ("حلق دوبل 750"), the metal
+// ("نوارة - فضة") or a chain note ("مريم مع سلسلة 469" — the design comes
+// WITH a chain: plain سلسلة, or rough سلسلة خشينة / سلسة خشنة). Those
+// tokens are pulled OUT of the displayed name and shown as tiny badges
+// instead, so the name stays clean and short.
+// This is DISPLAY ONLY: the stored design text keeps what you typed — nothing
+// is re-saved. The archive matcher simply IGNORES chain words (normKey
+// above), so they never interrupt the match.
 const KARAT_TOKENS = [
   "999", "916", "925", "900", "875", "833", "750", // 3-digit purities
   "24K", "22K", "21K", "18K", // letter forms
@@ -670,15 +679,22 @@ const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const normalizeDigits = (s) =>
   String(s || "").replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
 
-/** design → { name, karats[], silver } — name = design minus the tokens. */
+/** design → { name, karats[], silver, chain } — name = design minus the
+ *  tokens. chain = null | "plain" | "rough" (سلسلة / سلسلة خشينة). */
 const parseDesignSpecs = (design) => {
   const raw = String(design || "");
-  if (!raw.trim()) return { name: raw, karats: [], silver: false };
+  if (!raw.trim()) return { name: raw, karats: [], silver: false, chain: null };
   // normalize Arabic-Indic digits (٧٥٠ → 750) so badges read uniformly
   const text = normalizeDigits(raw);
   const karats = [];
   let silver = false;
+  let chain = null;
   const cleaned = text
+    .replace(CHAIN_RE, (m) => {
+      // a rough chain (خشينة / خشنة) beats a plain one if both appear
+      chain = /خشينة|خشنة/.test(m) ? "rough" : "plain";
+      return " ";
+    })
     .replace(KARAT_RE, (m) => {
       karats.push(m.toUpperCase());
       return " ";
@@ -690,7 +706,7 @@ const parseDesignSpecs = (design) => {
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s\-–—,،.]+/, "")
     .replace(/[\s\-–—,،.]+$/, "");
-  return { name: cleaned.trim(), karats: [...new Set(karats)], silver };
+  return { name: cleaned.trim(), karats: [...new Set(karats)], silver, chain };
 };
 
 /** The number inside a file code is the file's true age: the HIGHER the
@@ -982,9 +998,12 @@ function ArchiveHint({ design, code, onCopy }) {
       try {
         const res = await api.get("/archive/search", { params: { q: key } });
         if (cancelled) return;
-        // case-insensitive: the archive treats Mayar001 == mayar001
+        // chain-blind, space-blind, case-blind: the archive treats
+        // "مريم مع سلسلة469" == "مريم469" == "Mayar001" == "mayar001"
         const rows = sortArchiveRows(
-          (res.data?.data || []).filter((r) => ciStr(r.search_key) === ciStr(key))
+          (res.data?.data || []).filter(
+            (r) => normKey(r.search_key) === normKey(key)
+          )
         );
         setHit(
           rows.length
@@ -1281,8 +1300,8 @@ function OrderRow({
   onCopyFile,
 }) {
   const isCutSent = !!o.is_cut_sent;
-  // karat / silver badges parsed out of the design text (display only)
-  const { name: designName, karats, silver } = useMemo(
+  // karat / silver / chain badges parsed out of the design text (display only)
+  const { name: designName, karats, silver, chain } = useMemo(
     () => parseDesignSpecs(o.design),
     [o.design]
   );
@@ -1344,6 +1363,24 @@ function OrderRow({
         {silver && (
           <span className="karat-badge kb-silver" title="فضة">
             فضة
+          </span>
+        )}
+        {chain && (
+          <span
+            className={`chain-badge ${chain === "rough" ? "cb-rough" : "cb-plain"}`}
+            title={
+              chain === "rough"
+                ? "سلسلة خشينة — الطلب يحتاج سلسلة خشينة"
+                : "سلسلة — الطلب يحتاج سلسلة"
+            }
+          >
+            <svg className="cb-link" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"
+              />
+            </svg>
+            {chain === "rough" ? "سلسلة خشينة" : "سلسلة"}
           </span>
         )}
       </span>
@@ -2874,9 +2911,9 @@ export default function App() {
         if (res.data?.success && res.data.data) {
           batchOk = true;
           for (const [k, arr] of Object.entries(res.data.data)) {
-            // normalize the key to lowercase — the stored archive case and
-            // the typed case can differ (Mayar001 vs mayar001)
-            if (Array.isArray(arr) && arr.length) hits[ciStr(k)] = collect(arr);
+            // normalize the key: chain words and spaces are stripped and case
+            // is ignored ("مريم مع سلسلة469" == "مريم469" == "mayar001")
+            if (Array.isArray(arr) && arr.length) hits[normKey(k)] = collect(arr);
           }
         }
       } catch {
@@ -2885,9 +2922,9 @@ export default function App() {
       if (cancelled) return;
 
       // Keys the batch could not fill — either the deployed backend is an
-      // older case-sensitive one, or the name really is new to the archive.
-      // A per-key search settles it (search matches names ignoring case).
-      const missing = keys.filter((k) => !hits[ciStr(k)]);
+      // older one, or the name really is new to the archive. A per-key
+      // search settles it (search matches names chain/space/case-blind).
+      const missing = keys.filter((k) => !hits[normKey(k)]);
       if (batchOk && !missing.length) {
         setArchiveHits(hits);
         return;
@@ -2905,9 +2942,9 @@ export default function App() {
         if (cancelled) return;
         list.forEach((k, i) => {
           const exact = (results[i]?.data?.data || []).filter(
-            (row) => ciStr(row.search_key) === ciStr(k)
+            (row) => normKey(row.search_key) === normKey(k)
           );
-          if (exact.length) hits[ciStr(k)] = collect(exact);
+          if (exact.length) hits[normKey(k)] = collect(exact);
         });
         setArchiveHits(hits);
       } catch {

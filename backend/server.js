@@ -385,6 +385,22 @@ function cmpArchiveNewest(a, b) {
  *  Used with ilike filters, which match case-INSENSITIVELY in Postgres. */
 const escLike = (s) => String(s).replace(/[\\%_]/g, (m) => "\\" + m);
 
+// ─── Archive key normalization: chain-blind + space-blind + case-blind ────────
+// The archive key of an order is design+code, but the typed design may carry
+// chain words that belong to the ORDER, not to the archived name: "مريم مع
+// سلسلة 469" is the design "مريم" that comes WITH a chain. Matching ignores
+// those words — variants سلسلة / سلسة, rough خشينة / خشنة, optional leading
+// مع — plus ALL spaces (مريم 469 == مريم469) and letter case (Mayar001 ==
+// mayar001). Applied to BOTH sides (request key and stored search_key), so
+// every twin spelling of the same design merges into one hit list.
+const ARCHIVE_CHAIN_RE = /(?<![\u0621-\u064A])(?:مع\s+)?(?:سلسلة|سلسة)(?:\s*(?:خشينة|خشنة))?(?![\u0621-\u064A])/g;
+const ARCHIVE_CHAIN_TEST = /(?<![\u0621-\u064A])(?:مع\s+)?(?:سلسلة|سلسة)(?:\s*(?:خشينة|خشنة))?(?![\u0621-\u064A])/; // no /g — safe .test()
+const archiveKeyOf = (s) =>
+  String(s || "")
+    .replace(ARCHIVE_CHAIN_RE, " ")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+
 async function getOrCreateSession(isoDate) {
   const { data: existing, error: selErr } = await supabase
     .from("sessions")
@@ -978,6 +994,25 @@ app.get("/api/archive/search", async (req, res) => {
       return res.json({ success: true, mode: "list", data: exactRows });
     }
 
+    // exact match ignoring CHAIN WORDS, SPACES and case — reached only when
+    // the plain ilike found nothing: "مريم مع سلسلة469" must still find the
+    // archived "مريم469" (and "مريم 469" finds "مريم469" too). One scan over
+    // the archive, both sides normalized identically. Skipped when the
+    // query has no chain word and no space — then norm matching ≡ ilike.
+    if (/\s/.test(q) || ARCHIVE_CHAIN_TEST.test(q)) {
+      const { data: normRows, error: normErr } = await supabase
+        .from("archive")
+        .select("*");
+      if (normErr) throw normErr;
+      const normHits = (normRows || []).filter(
+        (r) => archiveKeyOf(r.search_key) === archiveKeyOf(q)
+      );
+      if (normHits.length) {
+        normHits.sort(cmpArchiveNewest);
+        return res.json({ success: true, mode: "list", data: normHits });
+      }
+    }
+
     const { data: prefixRows, error: preErr } = await supabase
       .from("archive")
       .select("*")
@@ -1010,11 +1045,13 @@ app.get("/api/archive/search", async (req, res) => {
   }
 });
 
-/** POST /api/archive/lookup — batch exact-match lookup (case-insensitive)
+/** POST /api/archive/lookup — batch exact-match lookup
  *  Body: { keys: ["design+code", ...] }
  *  Returns: { "design+code": [{ storage_file, order_date }, ...] } keyed by
- *  the SAME key the client sent — the match itself ignores case, so a name
- *  typed "Mayar001" still finds an archived "mayar001" / "MAYAR001".
+ *  the SAME key the client sent — the match itself ignores chain words
+ *  (سلسلة/سلسة + خشينة/خشنة + مع), spaces AND case, so a design typed
+ *  "مريم مع سلسلة469" still finds the archived "مريم469", and twin
+ *  spellings of one design merge into a single hit list.
  *  Used to show the archive file number next to matching orders. */
 app.post("/api/archive/lookup", async (req, res) => {
   const keys = Array.isArray(req.body?.keys)
@@ -1032,33 +1069,24 @@ app.post("/api/archive/lookup", async (req, res) => {
       });
     };
 
-    // Phase 1 — ONE batch request: keys whose stored case matches exactly
+    // ONE scan: every stored row is matched against every request key with
+    // the same normalization the frontend uses — chain words, spaces and
+    // letter case are all ignored, so "مريم مع سلسلة469" finds the archived
+    // "مريم469" and every twin spelling of a design merges into one list.
+    const wanted = new Map(); // archiveKeyOf(requestKey) → [requestKey, ...]
+    for (const k of keys) {
+      const nk = archiveKeyOf(k);
+      if (!nk) continue;
+      if (!wanted.has(nk)) wanted.set(nk, []);
+      wanted.get(nk).push(k);
+    }
     const { data: rows, error } = await supabase
       .from("archive")
-      .select("search_key, storage_file, order_date, updated_at")
-      .in("search_key", keys);
+      .select("search_key, storage_file, order_date, updated_at");
     if (error) throw error;
-    const found = new Set();
     for (const r of rows || []) {
-      push(r.search_key, r); // .in() only returns exact request-key matches
-      found.add(r.search_key);
-    }
-
-    // Phase 2 — the rest: exact match IGNORING CASE, one request per key
-    const rest = keys.filter((k) => !found.has(k));
-    if (rest.length) {
-      const ciResults = await Promise.all(
-        rest.map((k) =>
-          supabase
-            .from("archive")
-            .select("search_key, storage_file, order_date, updated_at")
-            .ilike("search_key", escLike(k))
-        )
-      );
-      ciResults.forEach((r, i) => {
-        if (r.error) throw r.error;
-        for (const row of r.data || []) push(rest[i], row);
-      });
+      const hits = wanted.get(archiveKeyOf(r.search_key));
+      if (hits) for (const k of hits) push(k, r);
     }
 
     // newest first per key: the file-code number decides (higher = newer)

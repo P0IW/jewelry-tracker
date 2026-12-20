@@ -1145,6 +1145,47 @@ body.cards-dragging * {
         0 0 6px rgba(172, 182, 192, 0.4),
         inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
+
+/* ─── Chain badges (سلسلة / سلسلة خشينة parsed out of the design) ─────── */
+.chain-badge {
+    /* small chain badge with a tiny chain-link icon inside: steel-blue for
+       a plain chain (سلسلة), bronze for a rough one (سلسلة خشينة) */
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 5px;
+    border-radius: 6px;
+    font-size: 0.62rem;
+    font-weight: 800;
+    line-height: 1;
+    position: relative;
+    z-index: 1;
+    cursor: default;
+}
+.chain-badge .cb-link {
+    width: 10px;
+    height: 10px;
+    flex-shrink: 0;
+}
+.cb-plain {
+    /* plain chain سلسلة — steel blue */
+    color: #16303f;
+    background: linear-gradient(135deg, #d7ecf6 0%, #9cc9de 55%, #5f93b4 100%);
+    border: 1px solid rgba(205, 232, 245, 0.75);
+    box-shadow:
+        0 0 6px rgba(120, 168, 197, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+.cb-rough {
+    /* rough chain سلسلة خشينة — bronze */
+    color: #4a2c10;
+    background: linear-gradient(135deg, #f4ddba 0%, #d9a566 55%, #a9702e 100%);
+    border: 1px solid rgba(240, 216, 170, 0.75);
+    box-shadow:
+        0 0 6px rgba(190, 141, 90, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
 .order-weight {
     color: var(--text-3);
     font-size: 0.72rem;
