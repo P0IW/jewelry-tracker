@@ -341,7 +341,7 @@ const TOUR_STEPS = [
   {
     target: ".archive-search-wrap",
     title: "البحث في الأرشيف",
-    body: "اكتب اسم التصميم + الكود (مثلاً: عائشة469) ليظهر بجانب الطلب أيقونة ملف 📁 من الأرشيف.\nمرّر الفأرة على الأيقونة → يظهر رقم الملف فوراً.\nنقرة عليها = نسخ الرقم، والزر الأيمن عليها = كل أرقام الملفات القديمة، جاهزة للنسخ.",
+    body: "اكتب اسم التصميم + الكود (مثلاً: عائشة469) ليظهر بجانب الطلب أيقونة ملف 📁 من الأرشيف.\nالحروف الكبيرة والصغيرة لا تفرق — Mayar001 و mayar001 و MAYAR001 نفس الاسم.\nمرّر الفأرة على الأيقونة → يظهر رقم الملف فوراً.\nنقرة عليها = نسخ الرقم، والزر الأيمن عليها = كل أرقام الملفات القديمة، جاهزة للنسخ.",
   },
   {
     target: ".archive-open-btn",
@@ -373,7 +373,7 @@ const TOUR_STEPS = [
   {
     target: ".creator-chip",
     title: "من كتب كل طلب",
-    body: "بجانب كل طلب علامة صغيرة بكاتبه — لتعرف دائماً من أضاف الطلب.\nمرّر الفأرة عليها لرؤية الاسم كاملاً.",
+    body: "بجانب كل طلب علامة بلون كاتبها — لكل مستخدم لونه الثابت (مارو ذهبي، Mstt أزرق…) فتعرف بنظرة من أضاف الطلب.\nمرّر الفأرة عليها لرؤية الاسم كاملاً.",
   },
   {
     icon: "✨",
@@ -597,6 +597,58 @@ function GuidedTour({ onClose }) {
 /** Archive search key of an order = design + code (concatenated, trimmed). */
 const orderKeyOf = (o) =>
   `${(o.design || "").trim()}${(o.code || "").trim()}`.trim();
+
+// ─── Case-insensitive archive matching ─────────────────────────────────────
+// To the archive, Mayar001 / mayar001 / MAYAR001 are the SAME name — a design
+// written in a different case than the archived one must still match.
+const ciStr = (s) => String(s || "").trim().toLowerCase();
+const orderCiKeyOf = (o) => ciStr(orderKeyOf(o));
+
+// ─── Per-user identity colors (who wrote the order) ─────────────────────────
+// Every username gets its own STABLE color: the little avatar bubble and the
+// name beside it are painted with it, so you can tell at a glance who wrote
+// an order without reading it. Maro keeps the original gold; everyone else
+// gets their own hue; unknown future users are hashed onto the remaining
+// colors (they can never collide with a reserved one).
+const USER_COLORS = [
+  // reserved — the current team
+  { grad: "linear-gradient(135deg, #d4974a, #a06d2c)", ink: "#b9732f", bd: "rgba(184,129,58,.55)" }, // Maro — gold
+  { grad: "linear-gradient(135deg, #3b82f6, #1d4ed8)", ink: "#2563eb", bd: "rgba(59,111,212,.55)" },  // Mstt — blue
+  { grad: "linear-gradient(135deg, #ec4899, #be185d)", ink: "#d0407a", bd: "rgba(236,72,153,.55)" },   // فاطمة — rose
+  // free pool — any other username (stable hash)
+  { grad: "linear-gradient(135deg, #8b5cf6, #6d28d9)", ink: "#7c3aed", bd: "rgba(139,92,246,.55)" },   // violet
+  { grad: "linear-gradient(135deg, #14b8a6, #0f766e)", ink: "#0d9488", bd: "rgba(20,184,166,.55)" },  // teal
+  { grad: "linear-gradient(135deg, #22c55e, #15803d)", ink: "#16a34a", bd: "rgba(34,197,94,.55)" },    // green
+  { grad: "linear-gradient(135deg, #06b6d4, #0e7490)", ink: "#0891b2", bd: "rgba(6,182,212,.55)" },   // cyan
+  { grad: "linear-gradient(135deg, #f97316, #c2410c)", ink: "#ea580c", bd: "rgba(249,115,22,.55)" },   // burnt orange
+  { grad: "linear-gradient(135deg, #ef4444, #b91c1c)", ink: "#dc4c4c", bd: "rgba(239,68,68,.55)" },    // red
+  { grad: "linear-gradient(135deg, #84cc16, #4d7c0f)", ink: "#65a30d", bd: "rgba(132,204,22,.55)" },  // olive
+  { grad: "linear-gradient(135deg, #6366f1, #4338ca)", ink: "#4f46e5", bd: "rgba(99,102,241,.55)" },   // indigo
+  { grad: "linear-gradient(135deg, #a3a3a3, #525252)", ink: "#78716c", bd: "rgba(161,161,161,.55)" }, // steel
+];
+const RESERVED_USER_COLORS = { maro: 0, mstt: 1, "فاطمة": 2 };
+const userColorOf = (name) => {
+  const s = String(name || "").trim().toLowerCase();
+  const known = RESERVED_USER_COLORS[s];
+  if (known !== undefined) return USER_COLORS[known];
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return USER_COLORS[3 + (h % (USER_COLORS.length - 3))];
+};
+
+/** A user's colored initial bubble — used next to "who wrote the order",
+ *  on the account chip in the header, and in the users list. */
+function UserAvatar({ name, className }) {
+  const c = userColorOf(name);
+  return (
+    <span
+      className={className}
+      style={{ background: c.grad, borderColor: c.bd, color: "#fff" }}
+    >
+      {(String(name || "").trim().charAt(0) || "؟").toUpperCase()}
+    </span>
+  );
+}
 
 // ─── Karat / metal badges parsed out of the design name ─────────────────────
 // The design field often carries the karat ("حلق دوبل 750") or the metal
@@ -930,8 +982,9 @@ function ArchiveHint({ design, code, onCopy }) {
       try {
         const res = await api.get("/archive/search", { params: { q: key } });
         if (cancelled) return;
+        // case-insensitive: the archive treats Mayar001 == mayar001
         const rows = sortArchiveRows(
-          (res.data?.data || []).filter((r) => r.search_key === key)
+          (res.data?.data || []).filter((r) => ciStr(r.search_key) === ciStr(key))
         );
         setHit(
           rows.length
@@ -1402,10 +1455,13 @@ function OrderRow({
           className="creator-chip"
           title={`كتب هذا الطلب: ${o.creator}`}
         >
-          <span className="creator-avatar">
-            {(String(o.creator).trim().charAt(0) || "؟")}
+          <UserAvatar name={o.creator} className="creator-avatar" />
+          <span
+            className="creator-name"
+            style={{ color: userColorOf(o.creator).ink }}
+          >
+            {o.creator}
           </span>
-          <span className="creator-name">{o.creator}</span>
         </span>
       )}
     </div>
@@ -1574,7 +1630,7 @@ function ClientCard({
                 ? o.moved_to_date
                 : null
             }
-            archiveHit={archiveHits[orderKeyOf(o)] || null}
+            archiveHit={archiveHits[orderCiKeyOf(o)] || null}
             onCopyFile={onCopyFile}
           />
         ))}
@@ -1994,8 +2050,13 @@ function UsersModal({ onClose, addToast }) {
           ) : (
             users.map((u) => (
               <div className="users-row" key={u.id}>
-                <span className="users-avatar">{(u.username || "؟").charAt(0)}</span>
-                <span className="users-name">{u.username}</span>
+                <UserAvatar name={u.username} className="users-avatar" />
+                <span
+                  className="users-name"
+                  style={{ color: userColorOf(u.username).ink }}
+                >
+                  {u.username}
+                </span>
                 {u.is_admin && <span className="users-badge">👑 مدير</span>}
                 <span className="users-date">
                   {u.created_at
@@ -2805,36 +2866,48 @@ export default function App() {
           })),
         };
       };
-      // Preferred: one batch request (new backend)
+      // Preferred: one batch request (new backend — matches ignoring case)
+      let batchOk = false;
       try {
         const res = await api.post("/archive/lookup", { keys });
         if (cancelled) return;
         if (res.data?.success && res.data.data) {
+          batchOk = true;
           for (const [k, arr] of Object.entries(res.data.data)) {
-            if (Array.isArray(arr) && arr.length) hits[k] = collect(arr);
+            // normalize the key to lowercase — the stored archive case and
+            // the typed case can differ (Mayar001 vs mayar001)
+            if (Array.isArray(arr) && arr.length) hits[ciStr(k)] = collect(arr);
           }
-          setArchiveHits(hits);
-          return;
         }
       } catch {
         /* backend without /archive/lookup → fallback below */
       }
       if (cancelled) return;
-      // Fallback: exact search per key (works with the deployed backend)
+
+      // Keys the batch could not fill — either the deployed backend is an
+      // older case-sensitive one, or the name really is new to the archive.
+      // A per-key search settles it (search matches names ignoring case).
+      const missing = keys.filter((k) => !hits[ciStr(k)]);
+      if (batchOk && !missing.length) {
+        setArchiveHits(hits);
+        return;
+      }
+      // Fallback: exact (case-insensitive) search per key
       try {
+        const list = batchOk ? missing : keys;
         const results = await Promise.all(
-          keys.map((k) =>
+          list.map((k) =>
             api
               .get("/archive/search", { params: { q: k } })
               .catch(() => null)
           )
         );
         if (cancelled) return;
-        results.forEach((r, i) => {
-          const exact = (r?.data?.data || []).filter(
-            (row) => row.search_key === keys[i]
+        list.forEach((k, i) => {
+          const exact = (results[i]?.data?.data || []).filter(
+            (row) => ciStr(row.search_key) === ciStr(k)
           );
-          if (exact.length) hits[keys[i]] = collect(exact);
+          if (exact.length) hits[ciStr(k)] = collect(exact);
         });
         setArchiveHits(hits);
       } catch {
@@ -3063,10 +3136,13 @@ export default function App() {
           </div>
           {/* logged-in user — click for account menu */}
           <button className="user-chip" onClick={handleUserMenu} title="حسابك">
-            <span className="user-chip-avatar">
-              {(user.username || "؟").charAt(0).toUpperCase()}
+            <UserAvatar name={user.username} className="user-chip-avatar" />
+            <span
+              className="user-chip-name"
+              style={{ color: userColorOf(user.username).ink }}
+            >
+              {user.username}
             </span>
-            <span className="user-chip-name">{user.username}</span>
             {user.isAdmin && (
               <span className="user-chip-admin" title="مدير">
                 ★

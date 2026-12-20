@@ -381,6 +381,10 @@ function cmpArchiveNewest(a, b) {
   return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
 }
 
+/** Escape LIKE wildcards (%, _, \) so user input is matched literally.
+ *  Used with ilike filters, which match case-INSENSITIVELY in Postgres. */
+const escLike = (s) => String(s).replace(/[\\%_]/g, (m) => "\\" + m);
+
 async function getOrCreateSession(isoDate) {
   const { data: existing, error: selErr } = await supabase
     .from("sessions")
@@ -959,10 +963,11 @@ app.get("/api/archive/search", async (req, res) => {
   const q = (req.query.q || "").trim();
   if (!q) return res.json({ success: true, mode: "empty", data: [] });
   try {
+    // exact match IGNORING CASE: Mayar001 finds mayar001 / MAYAR001
     const { data: exactRows, error: exErr } = await supabase
       .from("archive")
       .select("*")
-      .eq("search_key", q)
+      .ilike("search_key", escLike(q))
       .order("order_date", { ascending: false, nullsFirst: false })
       .order("updated_at", { ascending: false, nullsFirst: false });
     if (exErr) throw exErr;
@@ -1005,9 +1010,11 @@ app.get("/api/archive/search", async (req, res) => {
   }
 });
 
-/** POST /api/archive/lookup — batch exact-match lookup
+/** POST /api/archive/lookup — batch exact-match lookup (case-insensitive)
  *  Body: { keys: ["design+code", ...] }
- *  Returns: { "design+code": [{ storage_file, order_date }, ...] }
+ *  Returns: { "design+code": [{ storage_file, order_date }, ...] } keyed by
+ *  the SAME key the client sent — the match itself ignores case, so a name
+ *  typed "Mayar001" still finds an archived "mayar001" / "MAYAR001".
  *  Used to show the archive file number next to matching orders. */
 app.post("/api/archive/lookup", async (req, res) => {
   const keys = Array.isArray(req.body?.keys)
@@ -1015,25 +1022,50 @@ app.post("/api/archive/lookup", async (req, res) => {
     : [];
   if (!keys.length) return res.json({ success: true, data: {} });
   try {
-    const { data: rows, error } = await supabase
-      .from("archive")
-      .select("search_key, storage_file, order_date, updated_at")
-      .in("search_key", keys)
-      .order("order_date", { ascending: false, nullsFirst: false })
-      .order("updated_at", { ascending: false, nullsFirst: false });
-    if (error) throw error;
-
     const map = {};
-    for (const r of rows || []) {
-      if (!map[r.search_key]) map[r.search_key] = [];
-      map[r.search_key].push({
+    const push = (k, r) => {
+      if (!map[k]) map[k] = [];
+      map[k].push({
         storage_file: r.storage_file,
         order_date: r.order_date,
         updated_at: r.updated_at,
       });
+    };
+
+    // Phase 1 — ONE batch request: keys whose stored case matches exactly
+    const { data: rows, error } = await supabase
+      .from("archive")
+      .select("search_key, storage_file, order_date, updated_at")
+      .in("search_key", keys);
+    if (error) throw error;
+    const found = new Set();
+    for (const r of rows || []) {
+      push(r.search_key, r); // .in() only returns exact request-key matches
+      found.add(r.search_key);
     }
+
+    // Phase 2 — the rest: exact match IGNORING CASE, one request per key
+    const rest = keys.filter((k) => !found.has(k));
+    if (rest.length) {
+      const ciResults = await Promise.all(
+        rest.map((k) =>
+          supabase
+            .from("archive")
+            .select("search_key, storage_file, order_date, updated_at")
+            .ilike("search_key", escLike(k))
+        )
+      );
+      ciResults.forEach((r, i) => {
+        if (r.error) throw r.error;
+        for (const row of r.data || []) push(rest[i], row);
+      });
+    }
+
     // newest first per key: the file-code number decides (higher = newer)
-    for (const k of Object.keys(map)) map[k].sort(cmpArchiveNewest);
+    for (const k of Object.keys(map)) {
+      map[k].sort(cmpArchiveNewest);
+      if (!map[k].length) delete map[k];
+    }
     res.json({ success: true, data: map });
   } catch (err) {
     console.error(err);

@@ -2602,6 +2602,9 @@ body.cards-dragging * {
 }
 
 /* ─── Creator chip on order rows (who wrote the order) ────────────────────── */
+/* Each user has their own identity color (userColorOf in App.jsx) — the
+   avatar bubble and the name next to it are painted inline with it; these
+   rules are the shape/fallback. */
 .creator-chip {
     display: inline-flex;
     align-items: center;
@@ -2630,13 +2633,17 @@ body.cards-dragging * {
 }
 .creator-name {
     font-size: 0.62rem;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-3);
     max-width: 64px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+/* every user's color stays readable on the dark background */
+[data-theme="dark"] .creator-name { filter: brightness(1.45) saturate(1.15); }
+[data-theme="dark"] .users-name { filter: brightness(1.4); }
+[data-theme="dark"] .user-chip-name { filter: brightness(1.3); }
 @media (max-width: 780px) {
     .creator-name { display: none; }
 }
