@@ -385,21 +385,71 @@ function cmpArchiveNewest(a, b) {
  *  Used with ilike filters, which match case-INSENSITIVELY in Postgres. */
 const escLike = (s) => String(s).replace(/[\\%_]/g, (m) => "\\" + m);
 
-// ─── Archive key normalization: chain-blind + space-blind + case-blind ────────
+// ─── Archive key normalization: spec-token-blind + space-blind + case-blind ──
 // The archive key of an order is design+code, but the typed design may carry
-// chain words that belong to the ORDER, not to the archived name: "مريم مع
-// سلسلة 469" is the design "مريم" that comes WITH a chain. Matching ignores
-// those words — variants سلسلة / سلسة, rough خشينة / خشنة, optional leading
-// مع — plus ALL spaces (مريم 469 == مريم469) and letter case (Mayar001 ==
-// mayar001). Applied to BOTH sides (request key and stored search_key), so
+// BADGE tokens that belong to the ORDER, not to the archived name:
+//   • chain words  "سارة مع سلسلة 469"  is the design "سارة469"
+//     (variants سلسلة/سلسة, rough خشينة/خشنة, optional leading مع)
+//   • karat marks  "رحلة 750 469"       is the design "رحلة469"
+//   • the metal    "نوارة فضة 469"      is the design "نوارة469"
+// Spaces (مريم 469 == مريم469), letter case (Mayar001 == mayar001) and
+// Arabic-Indic digits (٤٦٩ == 469) are folded away too. A karat at the END
+// of the design glues to the code in the concatenated key ("رحلة750469"):
+// the LEADING karat of a 4+ digit run is dropped so it still matches.
+// Applied to BOTH sides (the request key and the stored search_key), so
 // every twin spelling of the same design merges into one hit list.
 const ARCHIVE_CHAIN_RE = /(?<![\u0621-\u064A])(?:مع\s+)?(?:سلسلة|سلسة)(?:\s*(?:خشينة|خشنة))?(?![\u0621-\u064A])/g;
 const ARCHIVE_CHAIN_TEST = /(?<![\u0621-\u064A])(?:مع\s+)?(?:سلسلة|سلسة)(?:\s*(?:خشينة|خشنة))?(?![\u0621-\u064A])/; // no /g — safe .test()
-const archiveKeyOf = (s) =>
-  String(s || "")
-    .replace(ARCHIVE_CHAIN_RE, " ")
+const ARCHIVE_KARAT_RE = /(?<![\d.,\/])(?:999|916|925|900|875|833|750|24K|22K|21K|18K)(?![\d.,])/gi;
+const ARCHIVE_KARAT_TEST = /(?<![\d.,\/])(?:999|916|925|900|875|833|750|24K|22K|21K|18K)(?![\d.,])/i;
+const ARCHIVE_SILVER_RE = /(?<![\u0621-\u064A])فضة(?![\u0621-\u064A])/g;
+const ARCHIVE_SILVER_TEST = /(?<![\u0621-\u064A])فضة(?![\u0621-\u064A])/;
+const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+const archiveNormDigits = (s) =>
+  String(s || "").replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
+const ARCHIVE_KARAT3 = ["999", "916", "925", "900", "875", "833", "750"];
+/** A digit run at the very END of the key that IS exactly a karat token is
+ *  the order's CODE, not a karat mark — "سارة750" = design "سارة" + code
+ *  "750" and must never collapse to "سارة" (codes like 999 / 950 / 925 are
+ *  real). Karats in the middle ("رحلة 750 469") or glued to a longer code
+ *  ("رحلة750469" — 750+469) are still stripped — as is a karat that
+ *  FOLLOWS the code ("سارة مع سلسلة 469 750" → "سارة469"), because then
+ *  other digits already sit before it. */
+const ARCHIVE_TRAILING_CODE = /(?:^|[^\d])(?:999|916|925|900|875|833|750)$/;
+/** "رحلة750469" → "رحلة 469": a karat at the end of the design glues to
+ *  the code digits — strip the leading karat of a 4+ digit run (a bare
+ *  3-digit code like 999 or 950 is never touched; letter karats like "18K"
+ *  glued to digits get the same un-gluing). */
+const archiveUnglueKarat = (s) =>
+  s
+    .replace(/\d{4,}/g, (run) => {
+      const k = ARCHIVE_KARAT3.find((t) => run.startsWith(t));
+      return k ? run.slice(k.length) : run;
+    })
+    .replace(/(?<!\d)(?:24K|22K|21K|18K)(?=\d)/gi, "");
+const archiveKeyOf = (s) => {
+  const t = archiveNormDigits(String(s || ""));
+  if (ARCHIVE_TRAILING_CODE.test(t) && !/\d/.test(t.slice(0, -3)))
+    return (
+      archiveUnglueKarat(
+        t
+          .slice(0, -3)
+          .replace(ARCHIVE_CHAIN_RE, " ")
+          .replace(ARCHIVE_KARAT_RE, " ")
+          .replace(ARCHIVE_SILVER_RE, " ")
+      )
+        .replace(/\s+/g, "")
+        .toLowerCase() + t.slice(-3)
+    );
+  return archiveUnglueKarat(
+    t
+      .replace(ARCHIVE_CHAIN_RE, " ")
+      .replace(ARCHIVE_KARAT_RE, " ")
+      .replace(ARCHIVE_SILVER_RE, " ")
+  )
     .replace(/\s+/g, "")
     .toLowerCase();
+};
 
 async function getOrCreateSession(isoDate) {
   const { data: existing, error: selErr } = await supabase
@@ -994,12 +1044,20 @@ app.get("/api/archive/search", async (req, res) => {
       return res.json({ success: true, mode: "list", data: exactRows });
     }
 
-    // exact match ignoring CHAIN WORDS, SPACES and case — reached only when
-    // the plain ilike found nothing: "مريم مع سلسلة469" must still find the
-    // archived "مريم469" (and "مريم 469" finds "مريم469" too). One scan over
-    // the archive, both sides normalized identically. Skipped when the
-    // query has no chain word and no space — then norm matching ≡ ilike.
-    if (/\s/.test(q) || ARCHIVE_CHAIN_TEST.test(q)) {
+    // exact match ignoring CHAIN WORDS, KARAT MARKS, فضة, SPACES, ARABIC
+    // DIGITS and case — reached only when the plain ilike found nothing:
+    // "سارة مع سلسلة 469" must still find the archived "سارة469" (and
+    // "رحلة 750 469" / "نوارة فضة 469" find "رحلة469" / "نوارة469"). One
+    // scan over the archive, both sides normalized identically. Skipped
+    // when the query is already clean — then norm matching ≡ ilike.
+    const nq = archiveNormDigits(q);
+    if (
+      /\s/.test(nq) ||
+      ARCHIVE_CHAIN_TEST.test(nq) ||
+      ARCHIVE_KARAT_TEST.test(nq) ||
+      ARCHIVE_SILVER_TEST.test(nq) ||
+      /[٠-٩]/.test(q)
+    ) {
       const { data: normRows, error: normErr } = await supabase
         .from("archive")
         .select("*");
@@ -1049,9 +1107,10 @@ app.get("/api/archive/search", async (req, res) => {
  *  Body: { keys: ["design+code", ...] }
  *  Returns: { "design+code": [{ storage_file, order_date }, ...] } keyed by
  *  the SAME key the client sent — the match itself ignores chain words
- *  (سلسلة/سلسة + خشينة/خشنة + مع), spaces AND case, so a design typed
- *  "مريم مع سلسلة469" still finds the archived "مريم469", and twin
- *  spellings of one design merge into a single hit list.
+ *  (سلسلة/سلسة + خشينة/خشنة + مع), karat marks (750/916/… + 24K-style),
+ *  فضة, spaces, Arabic-Indic digits AND case, so a design typed "مريم مع
+ *  سلسلة469" or "رحلة750469" still finds the archived "مريم469" / "رحلة469",
+ *  and twin spellings of one design merge into a single hit list.
  *  Used to show the archive file number next to matching orders. */
 app.post("/api/archive/lookup", async (req, res) => {
   const keys = Array.isArray(req.body?.keys)
@@ -1070,9 +1129,10 @@ app.post("/api/archive/lookup", async (req, res) => {
     };
 
     // ONE scan: every stored row is matched against every request key with
-    // the same normalization the frontend uses — chain words, spaces and
-    // letter case are all ignored, so "مريم مع سلسلة469" finds the archived
-    // "مريم469" and every twin spelling of a design merges into one list.
+    // the same normalization the frontend uses — chain words, karat marks,
+    // فضة, spaces, Arabic-Indic digits and letter case are all ignored, so
+    // "مريم مع سلسلة469" finds the archived "مريم469", "رحلة750469" finds
+    // "رحلة469", and every twin spelling of a design merges into one list.
     const wanted = new Map(); // archiveKeyOf(requestKey) → [requestKey, ...]
     for (const k of keys) {
       const nk = archiveKeyOf(k);

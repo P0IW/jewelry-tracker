@@ -320,7 +320,7 @@ const TOUR_STEPS = [
     target: ".order-item",
     fallback: ".client-card",
     title: "سطر الطلب",
-    body: "يعرض الكود #، التصميم، أيقونة الملف 📁 من الأرشيف إن وُجد، ثم الوزن.\nملاحظة: اكتب 750 أو 916 داخل التصميم → تظهر شارة ذهبية لامعة بجانب الاسم، واكتب فضة → شارة رمادية.\nواكتب «مع سلسلة» أو «مع سلسلة خشينة» بعد اسم التصميم → تظهر شارة سلسلة زرقاء أو برونزية بجانب الاسم، ولا تمنع مطابقة الأرشيف: «مريم مع سلسلة 469» تجد ملف «مريم469» المحفوظ.\nالزر الأيمن على الطلب: تعديله أو حذفه أو «نقلها الى اليوم» — يبقى في يومه الأصلي مع علامة ⏩ أنه نُقل.",
+    body: "يعرض الكود #، التصميم، أيقونة الملف 📁 من الأرشيف إن وُجد، ثم الوزن.\nملاحظة: اكتب 750 أو 916 داخل التصميم → تظهر شارة ذهبية لامعة بجانب الاسم، واكتب فضة → شارة رمادية.\nواكتب «مع سلسلة» أو «مع سلسلة خشينة» بعد اسم التصميم → تظهر شارة سلسلة صغيرة بجانب الاسم: 🔗 زرقاء لسلسلة عادية، أو برونزية بحبات متلاصقة لسلسلة خشينة — مرّر الفأرة عليها لمعرفة نوعها.\nهذه الكلمات (مع سلسلة، خشينة، خشنة، فضة، 750…) لا تمنع مطابقة الأرشيف أبداً: «مريم مع سلسلة 469» تجد ملف «مريم469» المحفوظ، و«رحلة 750 469» تجد «رحلة469».\nالزر الأيمن على الطلب: تعديله أو حذفه أو «نقلها الى اليوم» — يبقى في يومه الأصلي مع علامة ⏩ أنه نُقل.",
   },
   {
     target: ".status-btns",
@@ -341,7 +341,7 @@ const TOUR_STEPS = [
   {
     target: ".archive-search-wrap",
     title: "البحث في الأرشيف",
-    body: "اكتب اسم التصميم + الكود (مثلاً: عائشة469) ليظهر بجانب الطلب أيقونة ملف 📁 من الأرشيف.\nالحروف الكبيرة والصغيرة لا تفرق — Mayar001 و mayar001 و MAYAR001 نفس الاسم.\nمرّر الفأرة على الأيقونة → يظهر رقم الملف فوراً.\nنقرة عليها = نسخ الرقم، والزر الأيمن عليها = كل أرقام الملفات القديمة، جاهزة للنسخ.",
+    body: "اكتب اسم التصميم + الكود (مثلاً: عائشة469) ليظهر بجانب الطلب أيقونة ملف 📁 من الأرشيف.\nالحروف الكبيرة والصغيرة لا تفرق — Mayar001 و mayar001 و MAYAR001 نفس الاسم.\nكلمات السلسلة والعيار لا تفرق كذلك: اكتب «سارة مع سلسلة 469» أو «رحلة 750 469» أو «نوارة فضة 469» → كلها تجد «سارة469» و«رحلة469» و«نوارة469».\nمرّر الفأرة على الأيقونة → يظهر رقم الملف فوراً.\nنقرة عليها = نسخ الرقم، والزر الأيمن عليها = كل أرقام الملفات القديمة، جاهزة للنسخ.",
   },
   {
     target: ".archive-open-btn",
@@ -598,16 +598,75 @@ function GuidedTour({ onClose }) {
 const orderKeyOf = (o) =>
   `${(o.design || "").trim()}${(o.code || "").trim()}`.trim();
 
-// ─── Chain-blind, space-blind, case-blind archive matching ─────────────────
+// ─── Spec-token-blind, space-blind, case-blind archive matching ────────────
 // To the archive, Mayar001 / mayar001 / MAYAR001 are the SAME name, spaces
-// don't matter (مريم 469 == مريم469), and chain words inside the design are
-// ORDER info, not part of the name: "مريم مع سلسلة 469" is the design
-// "مريم" that comes WITH a chain, so it must still match the archived
-// "مريم469" and show its file number. Variants: سلسلة / سلسة, rough chain
-// خشينة / خشنة, each with an optional leading مع.
+// don't matter (مريم 469 == مريم469), Arabic-Indic digits fold away
+// (٤٦٩ == 469), and the BADGE tokens inside the design are ORDER info,
+// not part of the name — they must never interrupt the match:
+//   • chain words  "سارة مع سلسلة 469"  is the design "سارة469"
+//     (variants سلسلة/سلسة, rough خشينة/خشنة, optional leading مع)
+//   • karat marks  "رحلة 750 469"       is the design "رحلة469"
+//   • the metal    "نوارة فضة 469"      is the design "نوارة469"
+// A karat at the END of the design glues to the code in the concatenated
+// key ("رحلة750469" = رحلة + 750 + 469): the LEADING karat of a 4+ digit
+// run is dropped, so it still matches. Applied to BOTH sides identically.
 const CHAIN_RE = /(?<![\u0621-\u064A])(?:مع\s+)?(?:سلسلة|سلسة)(?:\s*(?:خشينة|خشنة))?(?![\u0621-\u064A])/g;
-const stripChain = (s) => String(s || "").replace(CHAIN_RE, " ");
-const normKey = (s) => stripChain(String(s || "")).replace(/\s+/g, "").toLowerCase();
+const KARAT_TOKENS = [
+  "999", "916", "925", "900", "875", "833", "750", // 3-digit purities
+  "24K", "22K", "21K", "18K", // letter forms
+];
+const KARAT_RE = new RegExp(
+  `(?<![\d.,/])(?:${KARAT_TOKENS.join("|")})(?![\d.,])`,
+  "gi"
+);
+// "فضة" as a whole word — not glued inside a longer Arabic word
+const SILVER_RE = /(?<![\u0621-\u064A])فضة(?![\u0621-\u064A])/g;
+const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+const normalizeDigits = (s) =>
+  String(s || "").replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
+const KARAT3 = ["999", "916", "925", "900", "875", "833", "750"];
+/** A digit run at the very END of the key that IS exactly a karat token is
+ *  the order's CODE, not a karat mark — "سارة750" = design "سارة" + code
+ *  "750" and must never collapse to "سارة" (codes like 999 / 950 / 925 are
+ *  real). Karats in the middle ("رحلة 750 469") or glued to a longer code
+ *  ("رحلة750469" — 750+469) are still stripped — as is a karat that
+ *  FOLLOWS the code ("سارة مع سلسلة 469 750" → "سارة469"), because then
+ *  other digits already sit before it. */
+const TRAILING_KARAT_CODE = /(?:^|[^\d])(?:999|916|925|900|875|833|750)$/;
+/** "رحلة750469" → "رحلة 469": a karat written at the end of the design
+ *  glues to the code digits in the concatenated key — strip the leading
+ *  karat of a 4+ digit run (a bare 3-digit code like 999 or 950 is never
+ *  touched; "24K"-style letter karats get the same un-gluing). */
+const unglueKarat = (s) =>
+  s
+    .replace(/\d{4,}/g, (run) => {
+      const k = KARAT3.find((t) => run.startsWith(t));
+      return k ? run.slice(k.length) : run;
+    })
+    .replace(/(?<!\d)(?:24K|22K|21K|18K)(?=\d)/gi, "");
+/** The shared archive normalizer: strip chain words + karat marks + فضة,
+ *  fold Arabic-Indic digits, un-glue karats, drop ALL spaces, lowercase —
+ *  keeping a trailing karat-shaped CODE intact. */
+const normKey = (s) => {
+  const t = normalizeDigits(String(s || ""));
+  if (TRAILING_KARAT_CODE.test(t) && !/\d/.test(t.slice(0, -3)))
+    return (
+      unglueKarat(
+        t
+          .slice(0, -3)
+          .replace(CHAIN_RE, " ")
+          .replace(KARAT_RE, " ")
+          .replace(SILVER_RE, " ")
+      )
+        .replace(/\s+/g, "")
+        .toLowerCase() + t.slice(-3)
+    );
+  return unglueKarat(
+    t.replace(CHAIN_RE, " ").replace(KARAT_RE, " ").replace(SILVER_RE, " ")
+  )
+    .replace(/\s+/g, "")
+    .toLowerCase();
+};
 const orderCiKeyOf = (o) => normKey(orderKeyOf(o));
 
 // ─── Per-user identity colors (who wrote the order) ─────────────────────────
@@ -663,24 +722,15 @@ function UserAvatar({ name, className }) {
 // tokens are pulled OUT of the displayed name and shown as tiny badges
 // instead, so the name stays clean and short.
 // This is DISPLAY ONLY: the stored design text keeps what you typed — nothing
-// is re-saved. The archive matcher simply IGNORES chain words (normKey
+// is re-saved. The archive matcher IGNORES all these tokens too (normKey
 // above), so they never interrupt the match.
-const KARAT_TOKENS = [
-  "999", "916", "925", "900", "875", "833", "750", // 3-digit purities
-  "24K", "22K", "21K", "18K", // letter forms
-];
-const KARAT_RE = new RegExp(
-  `(?<![\\d.,/])(?:${KARAT_TOKENS.join("|")})(?![\\d.,])`,
-  "gi"
-);
-// "فضة" as a whole word — not glued inside a longer Arabic word
-const SILVER_RE = /(?<![\u0621-\u064A])فضة(?![\u0621-\u064A])/g;
-const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
-const normalizeDigits = (s) =>
-  String(s || "").replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
+// The badge regexes (CHAIN_RE / KARAT_RE / SILVER_RE / normalizeDigits) are
+// shared with the archive normalizer — one source of truth, above.
 
 /** design → { name, karats[], silver, chain } — name = design minus the
- *  tokens. chain = null | "plain" | "rough" (سلسلة / سلسلة خشينة). */
+ *  tokens. chain = null | "plain" | "rough" (سلسلة / سلسلة خشينة).
+ *  If the whole design is ONLY tokens ("سلسلة", "مع سلسلة خشينة"), the raw
+ *  text comes back as the name — a row is never left nameless. */
 const parseDesignSpecs = (design) => {
   const raw = String(design || "");
   if (!raw.trim()) return { name: raw, karats: [], silver: false, chain: null };
@@ -706,7 +756,9 @@ const parseDesignSpecs = (design) => {
     .replace(/\s{2,}/g, " ")
     .replace(/^[\s\-–—,،.]+/, "")
     .replace(/[\s\-–—,،.]+$/, "");
-  return { name: cleaned.trim(), karats: [...new Set(karats)], silver, chain };
+  // fallback: never leave the row nameless when the design had text
+  const name = cleaned.trim() || raw.trim();
+  return { name, karats: [...new Set(karats)], silver, chain };
 };
 
 /** The number inside a file code is the file's true age: the HIGHER the
@@ -998,8 +1050,10 @@ function ArchiveHint({ design, code, onCopy }) {
       try {
         const res = await api.get("/archive/search", { params: { q: key } });
         if (cancelled) return;
-        // chain-blind, space-blind, case-blind: the archive treats
-        // "مريم مع سلسلة469" == "مريم469" == "Mayar001" == "mayar001"
+        // spec-token-blind, space-blind, case-blind: the archive treats
+        // "مريم مع سلسلة469" == "مريم469" == "رحلة750469" == "رحلة469" ==
+        // "Mayar001" == "mayar001" — chain words, karat marks and فضة are
+        // order info, never part of the archived name
         const rows = sortArchiveRows(
           (res.data?.data || []).filter(
             (r) => normKey(r.search_key) === normKey(key)
@@ -1347,9 +1401,11 @@ function OrderRow({
       {isCutSent && <div className="cut-sent-line" />}
       <span className="order-code">#{o.code}</span>
       <span className="order-name-wrap">
+        {/* parseDesignSpecs never returns an empty name for a non-empty
+            design (token-only designs fall back to their raw text), so the
+            row can never end up nameless — "سلسلة" stays visible as a name */}
         <span className="order-name">
-          {designName ||
-            (karats.length || silver ? "" : <em className="empty-field">—</em>)}
+          {designName || <em className="empty-field">—</em>}
         </span>
         {karats.map((k) => (
           <span
@@ -1368,19 +1424,34 @@ function OrderRow({
         {chain && (
           <span
             className={`chain-badge ${chain === "rough" ? "cb-rough" : "cb-plain"}`}
+            aria-label={
+              chain === "rough" ? "سلسلة خشينة" : "سلسلة"
+            }
             title={
               chain === "rough"
-                ? "سلسلة خشينة — الطلب يحتاج سلسلة خشينة"
-                : "سلسلة — الطلب يحتاج سلسلة"
+                ? "سلسلة خشينة — الطلب يحتاج سلسلة خشينة (الشارة البرونزية)"
+                : "سلسلة — الطلب يحتاج سلسلة عادية (الشارة الزرقاء)"
             }
           >
+            {/* ICON-ONLY (26px — same footprint as the archive folder chip):
+                the badge can never crowd or hide the order name. Plain chain
+                = a fine two-link icon in steel blue; rough chain = a beaded
+                heavy-chain icon in bronze. The tooltip says which kind. */}
             <svg className="cb-link" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"
-              />
+              {chain === "rough" ? (
+                /* beaded heavy chain — سلسلة خشينة / خشنة */
+                <path
+                  fill="currentColor"
+                  d="M3.1 12a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 0 1-5.8 0Zm6 0a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 0 1-5.8 0Zm6 0a2.9 2.9 0 1 1 5.8 0 2.9 2.9 0 0 1-5.8 0Z"
+                />
+              ) : (
+                /* fine chain link — سلسلة عادية */
+                <path
+                  fill="currentColor"
+                  d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"
+                />
+              )}
             </svg>
-            {chain === "rough" ? "سلسلة خشينة" : "سلسلة"}
           </span>
         )}
       </span>
@@ -2911,8 +2982,9 @@ export default function App() {
         if (res.data?.success && res.data.data) {
           batchOk = true;
           for (const [k, arr] of Object.entries(res.data.data)) {
-            // normalize the key: chain words and spaces are stripped and case
-            // is ignored ("مريم مع سلسلة469" == "مريم469" == "mayar001")
+            // normalize the key: chain words, karat marks, فضة and spaces
+            // are stripped and case is ignored ("مريم مع سلسلة469" ==
+            // "مريم469" == "رحلة750469" == "رحلة469" == "mayar001")
             if (Array.isArray(arr) && arr.length) hits[normKey(k)] = collect(arr);
           }
         }
@@ -2923,7 +2995,7 @@ export default function App() {
 
       // Keys the batch could not fill — either the deployed backend is an
       // older one, or the name really is new to the archive. A per-key
-      // search settles it (search matches names chain/space/case-blind).
+      // search settles it (search matches names spec-token/space/case-blind).
       const missing = keys.filter((k) => !hits[normKey(k)]);
       if (batchOk && !missing.length) {
         setArchiveHits(hits);

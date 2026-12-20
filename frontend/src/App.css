@@ -1042,6 +1042,10 @@ body.cards-dragging * {
 /* ─── Order Item ─────────────────────────────────────────────────────────── */
 .order-item {
     display: flex;
+    /* wrap: when the card is too narrow to fit everything on one line
+       (karat + chain badges + folder chip + status buttons together), the
+       trailing items move to a second line instead of crushing the name */
+    flex-wrap: wrap;
     align-items: center;
     padding: 5px 8px;
     gap: 5px;
@@ -1089,18 +1093,24 @@ body.cards-dragging * {
 }
 
 .order-name-wrap {
-    /* name + karat/silver badges hug each other, then share the row's
-       remaining width; the badges never cover the name */
+    /* name + karat/silver/chain badges hug each other, then share the row's
+       remaining width. The wrap CLAIMS at least 64px of the row (the name
+       keeps 60px inside it), so the badges and chips never cover the name;
+       when the row is too crowded, the row wraps its trailing items to a
+       second line and the badges wrap inside this wrap instead. */
     display: flex;
     align-items: center;
     gap: 4px;
     flex: 1;
-    min-width: 0;
+    min-width: 64px;
+    flex-wrap: wrap;
 }
 .order-name {
-    /* keep at least a sliver of the design name visible in crammed rows —
+    /* the design name always keeps a readable sliver of space (badges
+       wrap below it when the row is crowded, they never crush it) —
        the chips shrink instead (see .archive-hit-chip / .creator-chip) */
-    min-width: 0;
+    flex: 0 1 auto;
+    min-width: 60px;
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -1148,25 +1158,29 @@ body.cards-dragging * {
 
 /* ─── Chain badges (سلسلة / سلسلة خشينة parsed out of the design) ─────── */
 .chain-badge {
-    /* small chain badge with a tiny chain-link icon inside: steel-blue for
-       a plain chain (سلسلة), bronze for a rough one (سلسلة خشينة) */
+    /* ICON-ONLY compact badge — 26px, the exact footprint of the archive
+       folder chip. It carries a tiny chain icon: a fine two-link icon in
+       steel blue for a plain chain (سلسلة), a beaded heavy-chain icon in
+       bronze for a rough one (سلسلة خشينة). No text on purpose: the badge
+       can never crowd or hide the order name, and the kind is told by the
+       icon + the tooltip (title) on hover. */
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    padding: 2px 5px;
+    justify-content: center;
+    width: 26px;
+    height: 22px;
+    padding: 0;
     border-radius: 6px;
-    font-size: 0.62rem;
-    font-weight: 800;
-    line-height: 1;
     position: relative;
     z-index: 1;
     cursor: default;
 }
 .chain-badge .cb-link {
-    width: 10px;
-    height: 10px;
+    width: 14px;
+    height: 14px;
     flex-shrink: 0;
+    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.18));
 }
 .cb-plain {
     /* plain chain سلسلة — steel blue */
